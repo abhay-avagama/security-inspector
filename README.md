@@ -10,7 +10,7 @@ also checks every installed package against the vendor's own security notices, e
 No dependencies, and nothing about your machine is sent anywhere. The only network calls are
 read-only downloads of public files: the cve.now feed, your distro vendor's security notices and
 CISA's list of exploited CVEs (see Staying current; `--no-update-check` uses the last copies only).
-Python 3.8+ on macOS or Linux (Windows partly, see below).
+Python 3.8+ on macOS or Linux. On Windows the AI agent checks run, and the rest doesn't yet (see [Windows](#windows)).
 
 Quickest way, without cloning:
 
@@ -347,16 +347,32 @@ zero-days, which are bugs the vendor's own release notes say are exploited (Chro
 security releases, Mozilla advisories). Zero-days often reach KEV days later, so they get a
 `zero-day` label and go to the top of the queue.
 
+## Windows
+
+On Windows the tool checks your AI agent setup and the files in your home folder, and says so when it starts:
+
+    python secinspect.py --agents
+
+(download `secinspect.py` and `advisories.json` into one folder first; Python 3.8+ from python.org or the Microsoft Store).
+
+- **Checked:** MCP servers in Claude Desktop, Claude Code, Cursor, VS Code, Codex and Gemini configs, matched against
+  the advisory list; unpinned servers; skills, hooks and permission settings; the installed Claude Code and Codex;
+  SSH keys without a passphrase and `.env` files where an agent works; backdoored packages in lockfiles and Python
+  environments; CA bundles; the Windows certificate store.
+- **Not checked:** installed software and its versions, browsers, Electron apps, system settings, end-of-life dates.
+  A clean result on Windows says nothing about those.
+- **Not there yet:** the one-line installer with its signature check, `--fix`, `--install`, `--update` and `--watch`.
+  To check the signature yourself, see [SECURITY.md](SECURITY.md); Windows 10 and 11 include `ssh-keygen`.
+
 ## Not covered (yet)
 
 - Chrome's own root store (Chrome updates itself; check `chrome://version`)
-- Settings on Windows
 - The OpenSSH client (its latest fixes have no CVEs) and the OpenSSL command line (it doesn't say which library your apps load)
 - Opera, Vivaldi and Arc (their own version numbers don't say which Chromium fixes they carry), and Electron apps on Windows
 - Perl `Mozilla::CA`, Go binaries with embedded roots
 - Docker layers compressed with zstd, and files deleted in a later layer are still reported
 - GitLab installs on other machines
-- The Windows store check has not been tested on Windows yet
+- On Windows: everything outside the AI agent and file checks (see Windows above). The certificate store check there has only been run on GitHub's Windows machines
 - Server checks: other distros (Fedora, Arch, Alpine, SUSE) and software in Docker containers
 - Rocky Linux builds are assumed to match RHEL's; AlmaLinux sometimes ships an earlier fixed build
   of its own, which shows up as affected

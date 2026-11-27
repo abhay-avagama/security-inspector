@@ -44,7 +44,26 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 
-HOME = os.path.expanduser("~")
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    # Windows runs the file and AI agent checks only (see main). Every check matches paths on "/", and Windows opens
+    # "/" paths fine, so the path functions answer with "/" here rather than each check learning a second separator.
+    # ponytail: patches os.path for this process; a "\\" inside a config's own text is left alone.
+    def _fwd(fn):
+        return lambda *a, **k: (lambda r: r.replace("\\", "/") if isinstance(r, str) else r)(fn(*a, **k))
+    for _n in ("join", "realpath", "expanduser", "abspath", "normpath", "relpath"):
+        setattr(os.path, _n, _fwd(getattr(os.path, _n)))
+    shutil.which = _fwd(shutil.which)
+    _open = open
+
+    def open(file, mode="r", *a, **k):  # text files are UTF-8, not the console's code page (the default before Python 3.15)
+        if "b" not in mode and "encoding" not in k and len(a) < 2:
+            k["encoding"] = "utf-8"
+        return _open(file, mode, *a, **k)
+    for _s in (sys.stdout, sys.stderr):  # a console that can't show "…" prints "?" instead of stopping the scan
+        _s.reconfigure(errors="replace")
+
+HOME = os.path.realpath(os.path.expanduser("~"))  # resolved, like the walked paths: a home behind a symlink was counted twice
 ADVISORIES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "advisories.json")))
 PACKAGES = ADVISORIES["packages"]
 CHROMIUM = ADVISORIES["chromium_cache"]
@@ -311,7 +330,8 @@ def server_package(command, args):
 def npx_cached(name, home=HOME):
     """The newest version of a package in npx's cache: what an unpinned server last ran. npx may fetch a newer one next time."""
     found = []
-    for p in glob.glob(os.path.join(home, ".npm", "_npx", "*", "node_modules", *name.split("/"), "package.json")):
+    caches = [os.path.join(home, ".npm"), os.path.join(home, "AppData", "Local", "npm-cache")]  # the second is Windows
+    for p in (q for c in caches for q in glob.glob(os.path.join(c, "_npx", "*", "node_modules", *name.split("/"), "package.json"))):
         try:
             found.append(str(json.load(open(p)).get("version", "")))
         except (OSError, ValueError, AttributeError):
@@ -730,7 +750,7 @@ def mcp_rows(path, data):
 def check_mcp(rows):
     """Configs outside the walked folders (~/Library is skipped, and some names are too generic to match)."""
     out = []
-    for p in sorted({os.path.expanduser(c) for c in MCP["configs"]}):
+    for p in sorted({os.path.realpath(os.path.expanduser(c)) for c in MCP["configs"]}):
         if os.path.isfile(p) and os.path.getsize(p) < MAX_READ and not any(r[1] == p for r in rows):
             try:
                 out += agent_config_rows(p, open(p, "rb").read())
@@ -1429,6 +1449,8 @@ def scan_files(roots):
                 FOUND_SKILL_DIRS.add(d)
             if d == f"{HOME}/Library":  # huge on macOS; only its Python site-packages matter
                 dirs[:] = [x for x in dirs if x == "Python"]
+            if d == f"{HOME}/AppData":  # the same on Windows; the agent configs inside it are read by path (mcp.configs)
+                dirs[:] = []
             for f in files:
                 p = os.path.join(d, f)
 
@@ -2766,6 +2788,8 @@ def main(argv):
     ap.add_argument("--update", action="store_true", help="update the installed copy, only if the release is signed by the pinned key")
     args = ap.parse_args(argv)
     log_path = os.path.expanduser(args.audit_log or default_audit_log())
+    if WINDOWS and (args.fix or args.install or args.update or args.watch):
+        ap.error("on Windows only the scan itself runs: --fix, --install, --update and --watch aren't supported yet")
     if args.install:
         return install_agent(agent_dir(), AuditLog(log_path))
     if args.update:
@@ -2780,7 +2804,10 @@ def main(argv):
         print(f"fix: {problem}", file=sys.stderr)
         AuditLog(log_path).write("fix_refused", reason=problem.splitlines()[0])
         return 1
-    roots = args.dirs or [HOME, "/usr/local/lib", "/opt/homebrew/lib", *glob.glob("/usr/lib/python3*"),
+    if WINDOWS and not args.files_only:
+        print("Windows: checking AI agent setup (MCP servers, skills, hooks, permissions, coding agents), keys and files in your "
+              "home folder, and the Windows certificate store.\nNOT checked on Windows: installed software, browsers and system settings.", file=sys.stderr)
+    roots = args.dirs or [HOME] if WINDOWS else args.dirs or [HOME, "/usr/local/lib", "/opt/homebrew/lib", *glob.glob("/usr/lib/python3*"),
                           *glob.glob("/var/lib/gems"), *glob.glob("/usr/share/rubygems-integration"),  # Debian's gems
                           *glob.glob("/var/www"), *glob.glob("/srv"),  # where server apps and their lockfiles live
                           *glob.glob("/usr/share/java"), *glob.glob("/var/lib/tomcat*"), *glob.glob("/opt/tomcat*")]  # Java libraries and webapps
@@ -2796,6 +2823,10 @@ def main(argv):
         rows = scan_files(roots) + check_docker(args.docker)
         rows += check_skills(home=os.path.join(roots[0], ".no-home"), extra=FOUND_SKILL_DIRS)
         rows += check_agent_feed(os.path.join(roots[0], ".no-home"))  # a repo's .mcp.json: pinned versions only, not this machine's npx cache
+        rows += check_osv() if args.osv else []
+    elif WINDOWS:
+        rows = scan_files(roots) + check_os_store()
+        rows += check_mcp(rows) + check_agent_feed() + check_agent_tools() + check_iocs() + check_skills(extra=FOUND_SKILL_DIRS) + check_hooks()
         rows += check_osv() if args.osv else []
     else:
         offline = bool(args.no_update_check or os.environ.get("SECINSPECT_NO_UPDATE_CHECK"))

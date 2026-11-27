@@ -1,5 +1,5 @@
 {
-  "release": {"script_sha256": "f34b96ddf3231495aa287679a9c286e741a573e7259c36357c01ed0e666e58ca", "released": "2026-11-27T04:11:51Z"},
+  "release": {"script_sha256": "d375a17d3f141237ecc373843c56344d7ae16f4c79304143b1a69fcee7c87379", "released": "2026-11-27T11:50:44Z"},
   "versions": [
     {
       "name": "PHP",
@@ -2001,6 +2001,10 @@
       "~/Library/Application Support/Code/User/mcp.json",
       "~/Library/Application Support/Code/User/settings.json",
       "~/Library/Application Support/Cursor/User/settings.json",
+      "~/AppData/Roaming/Claude/claude_desktop_config.json",
+      "~/AppData/Roaming/Code/User/mcp.json",
+      "~/AppData/Roaming/Code/User/settings.json",
+      "~/AppData/Roaming/Cursor/User/settings.json",
       "~/.config/Code/User/settings.json",
       "~/.claude/settings.json",
       "~/.gemini/settings.json",

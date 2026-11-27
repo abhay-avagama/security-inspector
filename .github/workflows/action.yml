@@ -15,6 +15,7 @@ jobs:
         with:
           fetch-depth: 2  # to see whether this push changed the release
       - run: python3 test_secinspect.py
+      - run: python3 .github/home-check.py  # a real run on a made-up home folder
       - run: python3 changelog.py --check  # page and feed match changelog.json
       - name: Release signatures match the files (once signing has started)
         run: |
@@ -57,3 +58,9 @@ jobs:
           fail-on: never
       # @v1 always points at the newest tested main, so users get new advisories without changing their workflow
       - run: git tag -f v1 && git push -f origin v1
+  # Windows runs the file and AI agent checks only. This is its one test: a real run on a made-up home folder.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python .github/home-check.py
