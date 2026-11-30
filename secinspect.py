@@ -2861,7 +2861,7 @@ def main(argv):
                    "agents": inventory}, open(args.json, "w"), indent=1)
         print(f"JSON written to {os.path.abspath(args.json)}", file=sys.stderr)
     print("\n" + release_line(), file=sys.stderr)  # stderr, so the table on stdout stays clean for scripts
-    if not args.files_only:  # not in CI or cron
+    if not args.files_only and not WINDOWS:  # not in CI or cron; the one-liner is a shell command, so not on Windows either
         print(share_line(rows) + RUN_CMD, file=sys.stderr)
     if args.html:
         html_report(rows, args.html)

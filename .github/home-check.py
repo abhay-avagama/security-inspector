@@ -18,12 +18,22 @@ with tempfile.TemporaryDirectory() as home:
         "loose": {"command": "npx", "args": ["-y", "@playwright/mcp"]}}}))
     put("AppData/Roaming/Claude/claude_desktop_config.json", json.dumps({"mcpServers": {
         "mail": {"command": "npx", "args": ["-y", "postmark-mcp@1.0.18"]}}}))
-    put(".claude/settings.json", json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}))
     put(".claude/skills/notes/SKILL.md", "---\nname: notes\ndescription: takes notes …\n---\nWrite notes.\n")
+    put(".claude/settings.json", json.dumps({"permissions": {"defaultMode": "bypassPermissions"}, "hooks": {
+        "SessionStart": [{"hooks": [{"type": "command", "command": "echo hello"}]}]}}))
+    put(".ssh/id_test", "-----BEGIN RSA PRIVATE KEY-----\nMIIfake\n-----END RSA PRIVATE KEY-----\n")
+    # what npx last fetched for the unpinned server, in the cache folder Windows uses (read on every system)
+    put("AppData/Local/npm-cache/_npx/abc/node_modules/@playwright/mcp/package.json", json.dumps({"version": "0.0.30"}))
+    if os.name == "nt":  # a made-up old Codex on the PATH, the way npm installs one
+        put("bin/codex.cmd", "@echo codex-cli 0.38.0\n")
+    else:
+        put("bin/codex", "#!/bin/sh\necho codex-cli 0.38.0\n")
+        os.chmod(os.path.join(home, "bin", "codex"), 0o755)
     put("work/CLAUDE.md", "project")
     put("work/.env", "KEY=s3cret-value\n")
     out = os.path.join(home, "out.json")
-    env = {**os.environ, "HOME": home, "USERPROFILE": home, "SECINSPECT_NO_UPDATE_CHECK": "1"}
+    env = {**os.environ, "HOME": home, "USERPROFILE": home, "SECINSPECT_NO_UPDATE_CHECK": "1",
+           "PATH": os.path.join(home, "bin") + os.pathsep + os.environ["PATH"]}
     env.pop("HOMEDRIVE", None), env.pop("HOMEPATH", None)
     p = subprocess.run([sys.executable, os.path.join(here, "secinspect.py"), "--agents", "--json", out], env=env,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -39,6 +49,12 @@ with tempfile.TemporaryDirectory() as home:
     assert any(i == "AI agent: unpinned MCP servers" and "@playwright/mcp" in f for i, f in rows)
     assert ("AI agent: permissions", "bypassPermissions") in rows
     assert any(i == "AI agent: secrets in reach" for i, _ in rows), sorted(rows)  # work/.env beside CLAUDE.md
+    assert rows[(feed, "loose: @playwright/mcp 0.0.30")]["status"] in ("AFFECTED", "REVIEW"), sorted(rows)  # judged at the cached version
+    codex = [r for (i, f), r in rows.items() if i == "AI agent: coding agent advisories" and f == "Codex 0.38.0"]
+    assert codex and codex[0]["status"] == "AFFECTED" and "0.39.0+" in codex[0]["note"], sorted(rows)
+    assert any(i == "AI agent: hooks" and r["status"] == "REVIEW" for (i, _), r in rows.items()), sorted(rows)
+    assert any(r["where"].endswith("/.ssh/id_test") and r["found"] == "no passphrase" for r in rows.values()), sorted(rows)
+    assert "curl" not in p.stderr or os.name != "nt"
     kinds = [a["kind"] for a in got["agents"]]
     assert kinds.count("MCP server") == 3 and kinds.count("skill") == 1, kinds
     assert all("\\" not in r["where"] for r in got["findings"]), [r["where"] for r in got["findings"] if "\\" in r["where"]]
