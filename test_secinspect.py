@@ -498,6 +498,68 @@ def test_eol_settings():
     assert "Security Responses" in fix_for("Setting: automatic security updates", "/Library/Preferences/com.apple.SoftwareUpdate")[1]
 
 
+def test_agent_fixes():
+    import io
+    import secinspect as si
+
+    class Answers(io.StringIO):  # stands for the terminal: reads the answers, swallows the questions
+        def write(self, s):
+            return len(s)
+    saved = (si.package_manager, dict(si.FOUND_MCP), si.AGENT_FEED)
+    with tempfile.TemporaryDirectory() as h:
+        h = os.path.realpath(h)
+        proj, cfg = f"{h}/proj", f"{h}/proj/.mcp.json"
+        os.makedirs(f"{h}/.npm/_npx/k/node_modules/@playwright/mcp")
+        os.makedirs(f"{h}/.npm/_npx/k/node_modules/old-mcp")
+        json.dump({"version": "0.0.84"}, open(f"{h}/.npm/_npx/k/node_modules/@playwright/mcp/package.json", "w"))
+        json.dump({"version": "1.0.0"}, open(f"{h}/.npm/_npx/k/node_modules/old-mcp/package.json", "w"))
+        os.makedirs(proj)
+        text = '{\n  // kept as written\n  "mcpServers": {"b": {"command": "npx", "args": ["-y", "@playwright/mcp@latest"], "env": {"T": "s3cret"}}}\n}\n'
+        open(cfg, "w").write(text)
+        open(f"{proj}/.env", "w").write("K=s3cret\n")
+        servers = {(cfg, "b"): {"command": "npx", "args": ["-y", "@playwright/mcp@latest"]},
+                   (cfg, "never-fetched"): {"command": "npx", "args": ["-y", "ghost-mcp"]},
+                   (cfg, "bad"): {"command": "npx", "args": ["-y", "old-mcp"]},
+                   (cfg, "pinned"): {"command": "npx", "args": ["-y", "fine-mcp@2.0.0"]}}
+        rows = [("AI agent: unpinned MCP servers", cfg, "@playwright/mcp@latest", "REVIEW", ""),
+                ("AI agent: secrets in reach", f"{proj}/.env", ".env", "REVIEW", ""),
+                ("AI agent: secrets in reach", f"{h}/.ssh/id", "no passphrase", "REVIEW", "")]
+        try:
+            si.FOUND_MCP.clear()
+            si.FOUND_MCP.update(servers)
+            si.AGENT_FEED = {"name": si.AGENT_FEED["name"], "packages": [{"ecosystem": "npm", "package": "old-mcp", "advisories": [
+                {"id": "CVE-1", "severity": "HIGH", "ranges": [["0", "2.0.0"]]}]}]}
+            fixes, manual = si.agent_fixes(rows, h)
+            assert [f["item"] for f in fixes] == ["AI agent: unpinned MCP servers (b)", "AI agent: secrets in reach (.env)"], fixes
+            assert fixes[0]["shows"][0].startswith('"@playwright/mcp@latest"  ->  "@playwright/mcp@0.0.84"')
+            why = {m[0]: m[2] for m in manual}
+            assert "no fetched copy of ghost-mcp" in why["AI agent: unpinned MCP servers (never-fetched)"]
+            assert "has known advisories" in why["AI agent: unpinned MCP servers (bad)"]  # never pinned to a version the feed flags
+            assert len(manual) == 2 and open(cfg).read() == text  # planning changes nothing; the SSH key and the pinned server aren't offered
+            real, si.agent_fixes = si.agent_fixes, lambda rows: real(rows, h)
+            si.package_manager = lambda: None
+            log = f"{h}/audit.jsonl"
+            assert si.run_fix(rows, log, tty=Answers("no\nno\n")) == 1 and open(cfg).read() == text and not os.path.exists(f"{proj}/.claude")
+            assert si.run_fix(rows, log, tty=Answers("yes\nyes\n")) == 1  # 1: the two that need a person are still open
+            assert open(cfg).read() == text.replace("@playwright/mcp@latest", "@playwright/mcp@0.0.84")  # one token changed, the comment kept
+            assert open(cfg + ".amiaffected.bak").read() == text
+            assert json.load(open(f"{proj}/.claude/settings.json")) == {"permissions": {"deny": ["Read(./.env)", "Read(./.env.*)"]}}
+            assert si.env_rows(proj, [".claude"], [".env"], h) == []  # the finding is gone on the next scan
+            events = [json.loads(l) for l in open(log)]
+            assert [e["event"] for e in events].count("applied") == 2 and "s3cret" not in open(log).read()
+            assert si.verify_log(log)[0]
+            # an existing settings file keeps what it had
+            json.dump({"permissions": {"allow": ["Bash(ls)"], "deny": ["Read(x)"]}, "model": "m"}, open(f"{proj}/.claude/settings.json", "w"))
+            f = [x for x in real(rows, h)[0] if x["path"].endswith("settings.json")][0]
+            f["apply"]()
+            assert json.load(open(f"{proj}/.claude/settings.json")) == {"permissions": {"allow": ["Bash(ls)"], "deny": ["Read(x)", "Read(./.env)", "Read(./.env.*)"]}, "model": "m"}
+            si.agent_fixes = real
+        finally:
+            si.package_manager, si.AGENT_FEED = saved[0], saved[2]
+            si.FOUND_MCP.clear()
+            si.FOUND_MCP.update(saved[1])
+
+
 def test_setup_changes():
     import secinspect as si
     srv = lambda runs, env=(): {"kind": "MCP server", "name": "db", "where": "/h/.mcp.json", "runs": runs, "env": list(env)}
@@ -1325,6 +1387,7 @@ if __name__ == "__main__":
     test_launch_agent()
     test_old_brew_bundle()
     test_setup_changes()
+    test_agent_fixes()
     test_dev_tools()
     test_share_line()
     test_macos_firefox()

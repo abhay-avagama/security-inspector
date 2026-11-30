@@ -2529,6 +2529,79 @@ def recheck(u):
     return {f"{i} | {w}": status(i, w) for i, w in u["rows"]}
 
 
+def write_keeping_owner(path, text):
+    """Writes a config file in place. With sudo, a file --fix creates in someone's project stays theirs, not root's."""
+    existed = os.path.exists(path)
+    if existed and not os.path.exists(path + ".amiaffected.bak"):
+        shutil.copy2(path, path + ".amiaffected.bak")  # the file as it was before the first change, kept next to it
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write(text)
+    if not existed and hasattr(os, "chown"):
+        owner = os.stat(os.path.dirname(os.path.dirname(path)))
+        for p in (os.path.dirname(path), path):
+            try:
+                os.chown(p, owner.st_uid, owner.st_gid)
+            except OSError:
+                pass
+
+
+DENY_ENV = ["Read(./.env)", "Read(./.env.*)"]  # Claude Code's permission rule for "never read this file"
+
+
+def agent_fixes(rows, home=HOME):
+    """Config edits --fix can offer for AI agent findings, each one a small, shown change to one file:
+    pin an unpinned MCP server to the version npx last fetched, and tell Claude Code not to read a project's .env.
+    Returns (fixes, manual); a fix is {"item", "path", "shows": [lines], "apply": fn, "fixed": fn}."""
+    fixes, manual = [], []
+    for (path, server), e in sorted(FOUND_MCP.items()):
+        eco, package, version = server_package(e.get("command"), e.get("args")) or ("", "", "")
+        if not package or version or not any(r[0] == "AI agent: unpinned MCP servers" and r[1] == path for r in rows):
+            continue
+        item = f"AI agent: unpinned MCP servers ({server})"
+        last = npx_cached(package, home) if eco == "npm" else ""
+        try:
+            text = open(path).read()
+        except (OSError, ValueError):
+            continue
+        # the spec exactly as written, quoted: one match only, so the edit can't land on another server's line
+        old = [t for t in (json.dumps(package), json.dumps(package + "@latest")) if text.count(t) == 1]
+        if not last:
+            manual.append((item, path, f"no fetched copy of {package} here to take a version from: look up the version you trust and write {package}@<version>"))
+        elif feed_hits(eco, package, last)[0]:
+            manual.append((item, path, f"the last fetched version {last} has known advisories, so it isn't pinned to that: see the MCP server advisories row"))
+        elif len(old) != 1:
+            manual.append((item, path, f"{package} is written more than once or in a way --fix won't edit: change it to {package}@{last} by hand"))
+        else:
+            new = json.dumps(f"{package}@{last}")
+
+            def apply(path=path, old=old[0], new=new):
+                write_keeping_owner(path, open(path).read().replace(old, new))
+            fixes.append({"item": item, "path": path, "shows": [f"{old[0]}  ->  {new}   (the version npx last fetched on this machine)"],
+                          "apply": apply, "fixed": lambda path=path, new=new: new in open(path).read()})
+    folders = sorted({os.path.dirname(r[1]) for r in rows if r[0] == "AI agent: secrets in reach" and r[2] == ".env"})
+    for d in folders:
+        path, item = os.path.join(d, ".claude", "settings.json"), "AI agent: secrets in reach (.env)"
+        try:
+            cfg = json.load(open(path)) if os.path.exists(path) else {}
+            deny = cfg.setdefault("permissions", {}).setdefault("deny", [])
+            assert isinstance(deny, list)
+        except (OSError, ValueError, AttributeError, AssertionError):
+            manual.append((item, path, f"couldn't read this as JSON: add {', '.join(DENY_ENV)} to permissions.deny by hand"))
+            continue
+        deny += [x for x in DENY_ENV if x not in deny]
+
+        def apply(path=path, cfg=cfg):
+            write_keeping_owner(path, json.dumps(cfg, indent=2) + "\n")
+
+        def fixed(path=path):
+            return any(".env" in str(x) for x in json.load(open(path)).get("permissions", {}).get("deny", []))
+        fixes.append({"item": item, "path": path, "apply": apply, "fixed": fixed, "shows": [
+            f"adds to permissions.deny: {', '.join(DENY_ENV)}" + ("" if os.path.exists(path) else "   (creates the file)"),
+            "Claude Code then refuses to read those files in this folder. Other agents (Codex, Cursor) have no such setting."]})
+    return fixes, manual
+
+
 def run_fix(rows, log_path, tty=None, os_text=None):
     ok, why = verify_log(log_path)
     if not ok:
@@ -2536,8 +2609,9 @@ def run_fix(rows, log_path, tty=None, os_text=None):
               "move the log aside and find out why before fixing anything.", file=sys.stderr)
         return 2
     pm = package_manager()
-    if not pm:
-        print("fix: no apt, dnf or Homebrew on this machine, so there is nothing --fix can apply", file=sys.stderr)
+    agent, agent_manual = agent_fixes(rows)
+    if not pm and not agent:
+        print("fix: no apt, dnf or Homebrew on this machine and no agent setting to change, so there is nothing --fix can apply", file=sys.stderr)
         return 2
     try:
         ask_in, ask_out = (tty, tty) if tty else (open("/dev/tty"), open("/dev/tty", "w"))  # not stdin: with curl | sh, stdin is the script
@@ -2549,18 +2623,22 @@ def run_fix(rows, log_path, tty=None, os_text=None):
     log.write("start", tool_sha256=sha256_file(os.path.join(here, "secinspect.py")),
               advisories_sha256=sha256_file(os.path.join(here, "advisories.json")), package_manager=pm,
               affected=[f"{r[0]} | {r[1]} | {r[2]}" for r in rows if r[3] == "AFFECTED"])
-    print(f"\nRefreshing the package lists ({' '.join(REFRESH[pm])})...")
-    code, out = execute(as_admin(pm, REFRESH[pm]))
-    log.write("refresh", command=as_admin(pm, REFRESH[pm]), exit=code)
-    if code:
-        print(f"  that failed (exit {code}), so the newest versions below may be out of date:\n{out[-600:]}")
-    if os_text is None and os.path.exists("/etc/os-release"):
-        os_text = open("/etc/os-release").read()
-    release = os_release(os_text) if os_text else None
-    updates, manual = patch_plan(rows, pm, release)
+    updates, manual = [], []
+    if pm:
+        print(f"\nRefreshing the package lists ({' '.join(REFRESH[pm])})...")
+        code, out = execute(as_admin(pm, REFRESH[pm]))
+        log.write("refresh", command=as_admin(pm, REFRESH[pm]), exit=code)
+        if code:
+            print(f"  that failed (exit {code}), so the newest versions below may be out of date:\n{out[-600:]}")
+        if os_text is None and os.path.exists("/etc/os-release"):
+            os_text = open("/etc/os-release").read()
+        release = os_release(os_text) if os_text else None
+        updates, manual = patch_plan(rows, pm, release)
+    manual += agent_manual
     log.write("plan", updates=[{"items": u["items"], "before": u["before"], "after": u["after"]} for u in updates],
-              manual=[list(m) for m in manual])
-    print(f"\n{len(updates)} update(s) ready from this machine's own package sources ({pm}); {len(manual)} need you.")
+              settings=[{"item": f["item"], "file": f["path"], "change": f["shows"][0]} for f in agent], manual=[list(m) for m in manual])
+    print(f"\n{len(updates)} update(s) ready from this machine's own package sources ({pm or 'none found'}), "
+          f"{len(agent)} agent setting(s) --fix can change; {len(manual)} need you.")
     left = len(manual)
     for n, u in enumerate(updates, 1):
         cmd = upgrade_cmd(pm, list(u["after"]))
@@ -2587,6 +2665,28 @@ def run_fix(rows, log_path, tty=None, os_text=None):
         left += 0 if fixed else 1
         print(f"      {'fixed' if fixed else 'NOT fixed'}: " + ", ".join(f"{k} is {v}" for k, v in after.items()) +
               (f"\n      exit {code}:\n{out[-800:]}" if code else "") + (f"\n      now: {u['after_fix']}" if fixed and u["after_fix"] else ""))
+    for n, f in enumerate(agent, 1):  # config edits: one file each, shown in full before the question
+        print(f"\n[setting {n}/{len(agent)}] {f['item']}\n      file: {f['path']}")
+        for line in f["shows"]:
+            print(f"      {line}")
+        sys.stdout.flush()
+        ask_out.write("      Make this change? Type yes to apply, anything else to skip: ")
+        ask_out.flush()
+        if ask_in.readline().strip().lower() != "yes":
+            log.write("declined", items=[f["item"]], file=f["path"])
+            left += 1
+            continue
+        log.write("approved", items=[f["item"]], file=f["path"], change=f["shows"][0], approved_by=who())
+        try:
+            f["apply"]()
+            done = bool(f["fixed"]())
+            err = ""
+        except (OSError, ValueError, AttributeError) as e:
+            done, err = False, str(e)
+        log.write("applied", items=[f["item"]], file=f["path"], fixed=done, error=err)
+        left += 0 if done else 1
+        print(f"      {'changed' if done else 'NOT changed'}" + (f": {err}" if err else "; the file as it was is kept as " + os.path.basename(f["path"]) + ".amiaffected.bak"
+              if done and os.path.exists(f["path"] + ".amiaffected.bak") else "") + ("; restart the agent to pick it up" if done else ""))
     if manual:
         print("\nNeeds you (see the fix plan):")
         for item, where, why in manual:

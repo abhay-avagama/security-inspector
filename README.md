@@ -202,6 +202,17 @@ cleared. Restarts (nginx, PHP-FPM, a database) are left to you and shown as the 
 - **When it isn't offered.** If the newest version in your sources still doesn't fix the bug, it says
   so instead of updating. Kernels (they need a reboot), apps that update themselves, and anything
   installed by hand (nvm, tarballs) stay in the fix plan for you to do.
+- **Agent settings.** After the package updates, `--fix` offers two changes to AI agent configs, one file at a
+  time, shown in full before you answer:
+  - an MCP server started without a version is pinned to the version npx last fetched on this machine (only that
+    one string in the config changes). It isn't offered when there is no fetched copy to take a version from, or
+    when that version has a known advisory; those stay in the list for you.
+  - for a `.env` in a folder an agent works in, `Read(./.env)` and `Read(./.env.*)` are added to `permissions.deny`
+    in that folder's `.claude/settings.json`. Claude Code then refuses to read them; Codex and Cursor have no such
+    setting, so the finding is only cleared for Claude Code.
+
+  A changed file's original is kept next to it as `<name>.amiaffected.bak`. Keys without a passphrase, skills and
+  hooks are never changed by `--fix`.
 - **Audit log.** Every step (the scan, the plan, each approval or skip, the command, its exit code and
   the re-check) is one line in `/var/log/amiaffected/audit.jsonl` as root, or
   `~/.local/state/amiaffected/audit.jsonl` otherwise (`--audit-log FILE` to choose). Each line holds the
