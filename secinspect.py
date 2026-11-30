@@ -2630,10 +2630,11 @@ def sig_ok(signers, path, sig):
 
 def release_signed(d=HERE, key=None):
     """For CI: do the .sig files next to the release files match SIGNING_KEY?"""
-    with tempfile.NamedTemporaryFile("w", suffix=".signers") as fh:
-        fh.write(signers_line(key or SIGNING_KEY))
-        fh.flush()
-        return all(sig_ok(fh.name, os.path.join(d, f), os.path.join(d, f + ".sig")) for f in AGENT_FILES)
+    with tempfile.TemporaryDirectory() as t:  # a folder, not NamedTemporaryFile: Windows won't let ssh-keygen read a file we hold open
+        signers = os.path.join(t, "signers")
+        with open(signers, "w") as fh:
+            fh.write(signers_line(key or SIGNING_KEY))
+        return all(sig_ok(signers, os.path.join(d, f), os.path.join(d, f + ".sig")) for f in AGENT_FILES)
 
 
 def release_of(path):
