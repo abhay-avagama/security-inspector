@@ -451,13 +451,37 @@ def agent_inventory(rows, home=HOME):
     return inv
 
 
+def shown(rows):
+    """The rows as a person reads them (terminal and HTML): a skill finding repeated in every agent's copy of the same
+    skill is one line, and unpinned MCP servers sit with the other agent findings. --json, --watch and --baseline keep every row."""
+    unpinned, out, same = [r for r in rows if r[0] == "AI agent: unpinned MCP servers"], [], {}
+    for r in rows:
+        if r[0] == "AI agent: unpinned MCP servers":
+            continue
+        if unpinned and r[0].startswith("AI agent:"):
+            out, unpinned = out + unpinned, []
+        m = re.search(r".*/skills[^/]*/(.+)", r[1]) if r[0] == SKILLS["name"] and r[3] == "REVIEW" else None
+        if not m:  # ponytail: copies are matched by path under skills/, so a skill kept outside a skills folder stays one line per copy
+            out.append(r)
+        elif (m[1], r[2]) in same:
+            same[m[1], r[2]][1] += 1
+        else:
+            same[m[1], r[2]] = [len(out), 0]
+            out.append(r)
+    for at, more in same.values():
+        if more:
+            out[at] = (out[at][0], f"{out[at][1]} and {more} more", *out[at][2:])
+    return out + unpinned
+
+
 def inventory_table(inv):
     """The inventory as lines for the terminal: what there is, then one line each."""
     if not inv:
         return ["Agent inventory: no MCP servers, skills, hooks or agent settings found"]
     count = lambda k: sum(i["kind"] == k for i in inv)
-    out = [f"Agent inventory: {count('agent')} agents, {count('MCP server')} MCP servers, {count('skill')} skills, {count('hook')} hooks, "
-           f"{count('permission')} permission settings to review"]
+    n = lambda k, word: f"{count(k)} {word}{'' if count(k) == 1 else 's'}"
+    out = [f"Agent inventory: {n('agent', 'agent')}, {n('MCP server', 'MCP server')}, {n('skill', 'skill')}, {n('hook', 'hook')}, "
+           f"{n('permission', 'permission setting')} to review"]
     quiet = sum(i["kind"] == "skill" and i["status"] == "OK" for i in inv)  # hundreds on a busy machine: counted, not listed
     cells, same = [], {}
     for i in inv:
@@ -3002,8 +3026,8 @@ def main(argv):
             print(message)
             notify(message, args.notify, args.mail, args.desktop)
         return 1 if any(r[3] == "AFFECTED" for r in rows) else 0
-    widths = [max(len(str(r[i])) for r in rows) for i in range(4)]
-    for r in rows:
+    widths = [max(len(str(r[i])) for r in shown(rows)) for i in range(4)]
+    for r in shown(rows):
         print("  ".join(str(c).ljust(w) for c, w in zip(r, widths)), r[4])
     inventory = agent_inventory(rows, os.path.join(roots[0], ".no-home") if args.files_only else HOME) if args.agents or args.json else []
     if args.agents:
@@ -3017,7 +3041,7 @@ def main(argv):
     if not args.files_only and not WINDOWS:  # not in CI or cron; the one-liner is a shell command, so not on Windows either
         print(share_line(rows) + RUN_CMD, file=sys.stderr)
     if args.html:
-        html_report(rows, args.html)
+        html_report(shown(rows), args.html)
         print(f"Report written to {os.path.abspath(args.html)}", file=sys.stderr)
     if args.fix:
         return run_fix(rows, log_path)

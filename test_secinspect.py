@@ -560,6 +560,25 @@ def test_agent_fixes():
             si.FOUND_MCP.update(saved[1])
 
 
+def test_shown():
+    import secinspect as si
+    sk, un = si.SKILLS["name"], "AI agent: unpinned MCP servers"
+    rows = [("PHP", "-", "-", "NOT FOUND", ""), (un, "/p/.mcp.json", "x", "REVIEW", "pin"), ("LiteLLM", "/v", "1", "OK", ""),
+            (sk, "/h/.claude/skills/treg/SKILL.md", "pipes a download into a shell", "REVIEW", "n"),
+            (sk, "/h/.claude/skills/treg/SKILL.md", "reads credentials", "REVIEW", "n"),
+            (sk, "/h/.codex/skills/treg/SKILL.md", "pipes a download into a shell", "REVIEW", "n"),
+            (sk, "/h/.cursor/skills/treg/SKILL.md", "pipes a download into a shell", "REVIEW", "n"),
+            (sk, "/h/.cursor/skills/other/SKILL.md", "pipes a download into a shell", "REVIEW", "n"),
+            (sk, "/h/.codex/skills/bad", "known malicious skill", "AFFECTED", "n"),
+            (sk, "/h/.cursor/skills/bad", "known malicious skill", "AFFECTED", "n")]
+    out = si.shown(rows)
+    assert [r[0] for r in out[:3]] == ["PHP", "LiteLLM", un], out  # unpinned servers sit with the agent rows
+    assert out[3][1] == "/h/.claude/skills/treg/SKILL.md and 2 more" and out[4][2] == "reads credentials", out
+    assert len(out) == 8 and sum(r[3] == "AFFECTED" for r in out) == 2, out  # AFFECTED copies are never folded
+    assert si.shown([(un, "/p", "x", "REVIEW", "pin")]) == [(un, "/p", "x", "REVIEW", "pin")]  # no agent rows after: kept, at the end
+    assert len(rows) == 10  # the caller's rows are untouched
+
+
 def test_setup_changes():
     import secinspect as si
     # in --watch, a change is one line of the message and the banner's first line counts it
@@ -773,7 +792,7 @@ def test_agent_inventory():
         assert by["start.sh"]["kind"] == "hook" and by["bypassPermissions"]["kind"] == "permission"
         out = json.dumps(inv) + "\n".join(si.inventory_table(inv))
         assert not any(x in out for x in ("SECRETSECRET", "hunter2", "abc123", "user:pw")), "a secret reached the inventory"
-        assert si.inventory_table(inv)[0].startswith("Agent inventory: 0 agents, 4 MCP servers, 1 skills, 1 hooks, 1 permission")
+        assert si.inventory_table(inv)[0].startswith("Agent inventory: 0 agents, 4 MCP servers, 1 skill, 1 hook, 1 permission setting to review")
         quiet = si.inventory_table(inv + [{"kind": "skill", "name": "calm", "runs": "home folder", "status": "OK", "where": "/s", "findings": []}])
         assert quiet[-1].startswith("1 skills with nothing flagged") and not any(l.startswith("skill") and "calm" in l for l in quiet)
         assert si.agent_config_rows(f"{home}/.bun/install/cache/x@1.0.0/.mcp.json", json.dumps(cfg["projects"]["/p"]).encode()) == []  # a package's sample config
@@ -1392,6 +1411,7 @@ if __name__ == "__main__":
     test_eol_settings()
     test_launch_agent()
     test_old_brew_bundle()
+    test_shown()
     test_setup_changes()
     test_agent_fixes()
     test_dev_tools()
