@@ -36,6 +36,10 @@ h2[id]{scroll-margin-top:4.5rem}
 <main>
 <h1>Changelog</h1>
 <p>What the tool checks, and when each check went live. New exploited bugs usually land within a day of disclosure. Follow along with the <a href="/changelog.xml">RSS feed</a>.</p>
+<h2 id="2026-12-02">2 December 2026</h2>
+<ul class="log">
+<li><b>A notification when a new MCP server or hook appears</b>. The scheduled check now watches your agent setup as well as your software. When an MCP server or hook appears in a config, a server starts another package, version or host, or a skill is added or edited, the next 6-hourly run says so once: a desktop notification on a Mac, or a line to the Slack webhook or mail address you gave it. Nothing is reported on a quiet day, and a change is never shown as fixed the run after. New installs get this from --install. A copy installed earlier keeps its old schedule line: run --install again, or add --baseline FILE next to --watch in your cron line. <a class="muted" href="https://github.com/abhay-avagama/security-inspector/commit/6849d69">6849d69</a></li>
+</ul>
 <h2 id="2026-12-01">1 December 2026</h2>
 <ul class="log">
 <li><b>--fix can now change two agent settings, with your yes</b>. Until now --fix only updated packages. It now also offers two changes for AI agent findings, one file at a time, each shown in full before you answer. An MCP server started without a version can be pinned to the version npx last fetched on your machine: one string in the config changes, and it is never pinned to a version with a known advisory. For a .env in a folder an agent works in, a deny rule can be added to that folder&#x27;s Claude Code settings so Claude Code refuses to read it (Codex and Cursor have no such setting). The original file is kept next to the changed one, and every step goes in the audit log. Also fixed: on Windows a genuine signed copy was reported as not the signed release; the signature check works there now, and the Windows commands on the site fetch the signatures too. <a class="muted" href="https://github.com/abhay-avagama/security-inspector/commit/50cb296">50cb296</a></li>
