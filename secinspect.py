@@ -475,9 +475,12 @@ def load_config(path, data):
         return None
 
 
+NOT_INSTALLED = r"/plugins/marketplaces/|/\.tmp/|/\.bun/install/cache/|/\.npm/|/node_modules/"  # catalogs and package caches
+
+
 def agent_config_rows(path, data):
     # catalogs of plugins you could install, and package caches holding a package's own sample config: not ones that run
-    if re.search(r"/plugins/marketplaces/|/\.tmp/|/\.bun/install/cache/|/\.npm/|/node_modules/", path):
+    if re.search(NOT_INSTALLED, path):
         return []
     rows = mcp_rows(path, data)
     cfg = load_config(path, data)
@@ -583,7 +586,7 @@ def skill_dirs(home=HOME, extra=()):
     for r in SKILLS["roots"]:
         for p in glob.glob(os.path.join(r.replace("~", home, 1), "**", "SKILL.md"), recursive=True):
             dirs.add(os.path.dirname(p))
-    return sorted(d for d in dirs if not re.search(r"/plugins/marketplaces/|/\.tmp/|/node_modules/", d))
+    return sorted(d for d in dirs if not re.search(NOT_INSTALLED, d + "/"))
 
 
 def skill_fingerprint(d):

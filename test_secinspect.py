@@ -500,6 +500,8 @@ def test_eol_settings():
 
 def test_old_brew_bundle():
     import secinspect as si
+    # a package's own docs in Bun's cache can hold a SKILL.md: not a skill any agent loads
+    assert si.skill_dirs("/nowhere", {"/h/.bun/install/cache/@x/core@1/dist/docs", "/h/.claude/skills/a"}) == ["/h/.claude/skills/a"]
     with tempfile.NamedTemporaryFile() as new:  # stands for the current Homebrew's bundle
         assert si.old_brew_bundle("/usr/local/etc/openssl@1.1/cert.pem", new.name)
         assert not si.old_brew_bundle("/etc/ssl/cert.pem", new.name) and not si.old_brew_bundle("/usr/local/etc/openssl/cert.pem", new.name + ".gone")
