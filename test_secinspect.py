@@ -498,6 +498,29 @@ def test_eol_settings():
     assert "Security Responses" in fix_for("Setting: automatic security updates", "/Library/Preferences/com.apple.SoftwareUpdate")[1]
 
 
+def test_setup_changes():
+    import secinspect as si
+    srv = lambda runs, env=(): {"kind": "MCP server", "name": "db", "where": "/h/.mcp.json", "runs": runs, "env": list(env)}
+    hook = {"kind": "hook", "name": "curl x | sh", "where": "/h/.claude/settings.json", "runs": "runs on its own"}
+    skill = {"kind": "skill", "name": "s", "where": "/h/s", "runs": "home folder"}
+    first, rows = si.setup_changes([srv("npm x@1.0.0"), skill], None, None)
+    assert rows == [] and list(first) == ["MCP server db in /h/.mcp.json"]  # nothing to compare with yet; skills have their own check
+    assert si.setup_changes([srv("npm x@1.0.0")], first, "then")[1] == []
+    r = si.setup_changes([srv("npm x@1.0.1")], first, "then")[1][0]
+    assert r[1:4] == ("/h/.mcp.json", "db changed", "REVIEW") and "now runs npm x@1.0.1 (was npm x@1.0.0)" in r[4]
+    r = si.setup_changes([srv("npm x@1.0.0", ["AWS_SECRET_ACCESS_KEY"])], first, "then")[1][0]
+    assert "env or header names changed: AWS_SECRET_ACCESS_KEY" in r[4]
+    r = si.setup_changes([srv("npm x@1.0.0"), hook], first, "then")[1][0]
+    assert r[1:4] == ("/h/.claude/settings.json", "new hook: curl x | sh", "REVIEW")
+    with tempfile.TemporaryDirectory() as d:  # through the baseline file, next to the skills; an old skills-only file starts quietly
+        base = os.path.join(d, "b.json")
+        json.dump({"when": "before", "skills": {}}, open(base, "w"))
+        assert "first run: recorded 1 MCP servers and hooks" in si.check_skill_changes([], base, [srv("npm x@1.0.0")])[-1][4]
+        assert si.check_skill_changes([], base, [srv("npm x@1.0.0")])[-1][3] == "OK"
+        assert si.check_skill_changes([], base, [srv("npm x@1.0.0"), hook])[-1][2] == "new hook: curl x | sh"
+        assert len(si.check_skill_changes([], base)) == 1 and "setup" not in json.load(open(base))  # skills only, as before
+
+
 def test_old_brew_bundle():
     import secinspect as si
     # a package's own docs in Bun's cache can hold a SKILL.md: not a skill any agent loads
@@ -1301,6 +1324,7 @@ if __name__ == "__main__":
     test_eol_settings()
     test_launch_agent()
     test_old_brew_bundle()
+    test_setup_changes()
     test_dev_tools()
     test_share_line()
     test_macos_firefox()

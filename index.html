@@ -47,7 +47,7 @@ h2[id]{scroll-margin-top:4.5rem}
 curl -fsSL https://amiaffected.now/run | sh -s -- --docker             # also scan Docker images
 curl -fsSL https://amiaffected.now/run | sh -s -- ~/work               # only search this folder
 curl -fsSL https://amiaffected.now/run | sh -s -- --osv ~/work         # also every dependency in its lockfiles, via OSV.dev
-curl -fsSL https://amiaffected.now/run | sh -s -- --skills-baseline ~/.amiaffected-skills.json   # also show what changed in your agent skills since last time
+curl -fsSL https://amiaffected.now/run | sh -s -- --baseline ~/.amiaffected-baseline.json   # also show which skills, MCP servers and hooks are new or changed since last time
 curl -fsSL https://amiaffected.now/run | sudo sh -s -- --install     # keep a copy that updates only from signed releases
 sudo python3 /opt/amiaffected/secinspect.py --fix                     # then apply the updates you approve, one by one</pre>
 <p class="muted share">Checking for a team? Send them this: <button type="button" data-msg="Worth running on your machine: curl -fsSL https://amiaffected.now/run | sh. It checks for the Chrome, PHP and kernel bugs being exploited now, plus other urgent fixes such as Node.js, and says what to fix. Nothing about your machine is sent anywhere. Source: https://github.com/abhay-avagama/security-inspector" onclick="navigator.clipboard.writeText(this.dataset.msg).then(()=>{this.textContent='Copied'})">Copy message</button></p>

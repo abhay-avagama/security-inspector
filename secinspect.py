@@ -7,7 +7,7 @@ MariaDB, MongoDB, WordPress and more). Stdlib only. Exit code 1 if anything is a
 Usage: python3 secinspect.py [dirs ...] [--docker] [--html report.html] [--no-update-check]
        python3 secinspect.py --files-only DIR  only the files in DIR (lockfiles, MCP configs, skills, .env); for CI
        python3 secinspect.py --watch STATE [--notify URL] [--mail ADDRESS]  for cron: report only what changed
-       python3 secinspect.py --skills-baseline FILE  also report skills that changed since the last run
+       python3 secinspect.py --baseline FILE         also report skills, MCP servers and hooks that are new or changed since the last run
        python3 secinspect.py --fix        offer each vendor update, apply only what you approve, log every step
        python3 secinspect.py --verify-log check the --fix audit log hasn't been edited
        python3 secinspect.py --install    keep a copy that updates only from signed releases (then --update from cron)
@@ -459,7 +459,16 @@ def inventory_table(inv):
     out = [f"Agent inventory: {count('agent')} agents, {count('MCP server')} MCP servers, {count('skill')} skills, {count('hook')} hooks, "
            f"{count('permission')} permission settings to review"]
     quiet = sum(i["kind"] == "skill" and i["status"] == "OK" for i in inv)  # hundreds on a busy machine: counted, not listed
-    cells = [(i["kind"], i["name"][:40], i["runs"][:60], i["status"], i["where"]) for i in inv if i["kind"] != "skill" or i["status"] != "OK"]
+    cells, same = [], {}
+    for i in inv:
+        if i["kind"] != "skill":
+            cells.append((i["kind"], i["name"][:40], i["runs"][:60], i["status"], i["where"]))
+        elif i["status"] != "OK":  # one skill installed for ten agents is one line, not ten
+            same.setdefault((i["name"], i["status"], tuple(f.split(": ", 1)[0] for f in i["findings"])), []).append(i)
+    for (name, status, _), group in same.items():
+        cells.append(("skill", name[:40], group[0]["runs"][:60] if len(group) == 1 else f"in {len(group)} places", status,
+                      group[0]["where"] + (f" and {len(group) - 1} more" if len(group) > 1 else "")))
+    cells.sort(key=lambda c: ("agent", "MCP server", "skill", "hook", "permission").index(c[0]))
     widths = [max(len(str(c[n])) for c in cells) for n in range(4)] if cells else []
     return out + ["  ".join(str(c).ljust(w) for c, w in zip(row, widths)) + "  " + row[4] for row in cells] \
         + ([f"{quiet} skills with nothing flagged aren't listed; --json FILE has every one"] if quiet else [])
@@ -604,9 +613,32 @@ def skill_fingerprint(d):
     return out
 
 
-def check_skill_changes(dirs, baseline):
-    """Opt-in (--skills-baseline FILE): compares every skill with the last run recorded in FILE, then
-    rewrites FILE (only because you named it)."""
+SETUP_CHANGES = "AI agent: MCP server and hook changes"
+
+
+def setup_changes(inventory, before, since):
+    """What an agent can start, against the last run: an MCP server or hook that is new, or a server that now starts
+    something else (another package or version, another host, other env names). before=None: nothing recorded yet."""
+    now = {f"{i['kind']} {i['name']} in {i['where']}": {"runs": i["runs"], "env": i.get("env", [])}
+           for i in inventory if i["kind"] in ("MCP server", "hook")}
+    rows = []
+    for key, v in sorted(now.items() if before is not None else []):
+        kind, where = key.split(" ", 1)[0] if key.startswith("hook") else "MCP server", key.rsplit(" in ", 1)[1]
+        label = key[len(kind) + 1:].rsplit(" in ", 1)[0]
+        was = before.get(key)
+        if was is None:
+            rows.append((SETUP_CHANGES, where, f"new {kind}: {label}"[:70], "REVIEW",
+                         f"added since {since}" + (f", runs {v['runs']}" if kind != "hook" else "") + ": make sure you added it"))
+        elif was != v:
+            what = f"now runs {v['runs']} (was {was.get('runs')})" if was.get("runs") != v["runs"] else \
+                f"its env or header names changed: {', '.join(sorted(set(v['env']) ^ set(was.get('env', []))))}"
+            rows.append((SETUP_CHANGES, where, f"{label} changed"[:70], "REVIEW", f"{what}, since {since}"))
+    return now, rows
+
+
+def check_skill_changes(dirs, baseline, inventory=None):
+    """Opt-in (--baseline FILE): compares every skill, and with an inventory every MCP server and hook, with the last
+    run recorded in FILE, then rewrites FILE (only because you named it)."""
     name, now = "AI agent: skill changes", datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     try:
         old = json.load(open(baseline))
@@ -625,10 +657,15 @@ def check_skill_changes(dirs, baseline):
             if changed:
                 rows.append((name, d, f"{len(changed)} file(s) changed", "REVIEW",
                              f"changed since {since}: {', '.join(changed[:5])}{' ...' if len(changed) > 5 else ''}"))
+    setup, more = setup_changes(inventory or [], (old or {}).get("setup"), (old or {}).get("when"))
     with open(baseline, "w") as fh:
-        json.dump({"when": now, "skills": current}, fh)
+        json.dump({"when": now, "skills": current, **({"setup": setup} if inventory is not None else {})}, fh)
     first = "" if old else f"first run: recorded {len(current)} skills, changes show from the next run"
-    return rows or [(name, baseline, "-", "OK", first or f"no skill changed since {old.get('when')}")]
+    rows = rows or [(name, baseline, "-", "OK", first or f"no skill changed since {old.get('when')}")]
+    if inventory is None:
+        return rows
+    return rows + (more or [(SETUP_CHANGES, baseline, "-", "OK", f"no MCP server or hook changed since {old.get('when')}" if old and "setup" in old
+                             else f"first run: recorded {len(setup)} MCP servers and hooks, changes show from the next run")])
 
 
 def check_skills(home=HOME, extra=()):
@@ -2016,6 +2053,8 @@ def fix_for(item, where, note=""):
         return ("Read the flagged skill files before you keep using them", "open each file listed; remove the skill if you can't explain what it does")
     if item == "AI agent: skill changes":
         return ("Read what changed in your skills", "open each skill listed and diff it against its source; remove it if you can't explain the change")
+    if item == SETUP_CHANGES:
+        return ("Check the MCP servers and hooks that are new or changed", "open each config listed; remove the entry if you didn't add or change it yourself")
     if item == "AI agent: hooks":
         return ("Check what each hook runs", "read the hooks.json listed; remove the plugin if a hook runs something you don't recognise")
     if item == AGENT_FEED["name"]:
@@ -2772,8 +2811,8 @@ def main(argv):
     ap.add_argument("--files-only", action="store_true",
                     help="only check files in the folders given (lockfiles, MCP configs, skills, .env, CA bundles), not this "
                          "machine's programs; for CI, where the runner's own Chrome or Node aren't yours to fix")
-    ap.add_argument("--skills-baseline", metavar="FILE",
-                    help="remember a fingerprint of every installed skill in FILE and report what changed since the last run")
+    ap.add_argument("--baseline", "--skills-baseline", dest="skills_baseline", metavar="FILE",
+                    help="remember every installed skill, MCP server and hook in FILE and report what is new or changed since the last run")
     ap.add_argument("--no-update-check", action="store_true",
                     help="offline: skip the cve.now advisory-freshness check and use only cached vendor notices, "
                          "never downloading them (also $SECINSPECT_NO_UPDATE_CHECK)")
@@ -2844,7 +2883,8 @@ def main(argv):
         rows = apply_eol(rows) + check_settings()
     if args.skills_baseline:
         home = os.path.join(roots[0], ".no-home") if args.files_only else HOME
-        rows += check_skill_changes(skill_dirs(home=home, extra=FOUND_SKILL_DIRS), os.path.expanduser(args.skills_baseline))
+        rows += check_skill_changes(skill_dirs(home=home, extra=FOUND_SKILL_DIRS), os.path.expanduser(args.skills_baseline),
+                                    agent_inventory(rows, home))
     if args.watch:  # cron mode: say only what changed
         new, fixed, first = watch_diff(rows + patch_rows(rows), os.path.expanduser(args.watch))
         if new or fixed or first:
