@@ -123,14 +123,14 @@ configuration findings, not CVEs, so they're REVIEW, never AFFECTED, and don't c
 
 ## Watch a server, or your Mac
 
-Run it every few hours and hear about it only when something changes and hear about it only when something changes: a new affected package, a new
+Run it every few hours and hear about it only when something changes: a new affected package, a new
 kernel bug, or a fix that landed. A quiet day prints and sends nothing.
 
 ```sh
 curl -fsSL https://amiaffected.now/run | sudo sh -s -- --install
 sudo crontab -e
 # every 6 hours: take the signed update if there is one, compare with last time, post changes to Slack
-0 */6 * * * python3 /opt/amiaffected/secinspect.py --update; python3 /opt/amiaffected/secinspect.py --watch /opt/amiaffected/watch.json --notify https://hooks.slack.com/services/...
+0 */6 * * * python3 /opt/amiaffected/secinspect.py --update; python3 /opt/amiaffected/secinspect.py --watch /opt/amiaffected/watch.json --baseline /opt/amiaffected/baseline.json --notify https://hooks.slack.com/services/...
 ```
 
 `--notify URL` posts `{"text": ..., "content": ...}`, which Slack, Teams and Discord webhooks all read.
@@ -143,6 +143,12 @@ that takes the signed update and runs `--watch --desktop` every 6 hours; `--desk
 notification (`notify-send` on Linux desktops). It isn't started for you: `--install` prints the
 `launchctl bootstrap` line to start it and the `bootout` line to stop it. Give Python Full Disk Access in
 System Settings > Privacy & Security, or a background run can't read Documents, Desktop or Downloads.
+
+With `--baseline FILE` next to `--watch` (the lines `--install` prints and the Mac LaunchAgent both have it), a
+change in your agent setup is reported too, once, when it appears: `CHANGED  ~/.cursor/mcp.json: new MCP server: x
+(added since ..., runs npm x@1.2.3: make sure you added it)`. That covers a new MCP server or hook, a server that
+now starts another package, version or host, and a new or edited skill. A copy installed before 2 Dec 2026 has the
+old schedule line without `--baseline`: run `--install` again, or add the flag to your cron line.
 
 When the fix for an affected package reaches the machine's own package sources (your distro's, or a
 vendor repository you added), watch mode says so once: `PATCH  nginx -> nginx 1.24.0-2ubuntu7.19: run

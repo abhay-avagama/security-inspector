@@ -2278,15 +2278,20 @@ def watch_diff(rows, state_file):
     return sorted(now[k] for k in now.keys() - before.keys()), sorted(before[k] for k in before.keys() - now.keys()), first
 
 
-def watch_message(new, fixed, first, rows):
+CHANGE_ITEMS = ("AI agent: skill changes", SETUP_CHANGES)  # --baseline rows: each is an event of one run, not a standing finding
+
+
+def watch_message(new, fixed, first, rows, changed=()):
     host = platform.node()
     patch = [x for x in new if x.endswith(" | PATCH")]  # a fix reached this machine's package sources
     new, fixed = [x for x in new if x not in patch], [x for x in fixed if not x.endswith(" | PATCH")]
     affected = sum(r[3] == "AFFECTED" for r in rows)
     ready = f", {len(patch)} fix(es) ready to apply" if patch else ""
     head = (f"Am I affected? is now watching {host}: {affected} affected, {len(new) - affected if first else 0} to review{ready}"
-            if first else f"Am I affected? on {host}: {len(new)} new, {len(fixed)} fixed since the last run{ready}")
+            if first else f"Am I affected? on {host}: {len(new)} new, {len(fixed)} fixed since the last run{ready}"
+            + (f", {len(changed)} change(s) in your agent setup" if changed else ""))
     lines = [head] + [f"PATCH  {x.split(' | ')[1]}: run --fix to apply it" for x in patch[:30]]
+    lines += [f"CHANGED  {r[1]}: {r[2]} ({r[4]})" for r in list(changed)[:30]]
     lines += [f"NEW  {x}" for x in new[:30]] + [f"FIXED  {x}" for x in fixed[:30]]
     if len(new) + len(fixed) > 60:
         lines.append("... and more: run it by hand for the full list")
@@ -2854,7 +2859,7 @@ def launch_agent(d, py, agents=os.path.join(HOME, "Library", "LaunchAgents")):
     --install prints the command, as it does the cron line."""
     q = shlex.quote
     cmd = (f"{q(sys.executable)} {q(py)} --update; "
-           f"{q(sys.executable)} {q(py)} --watch {q(os.path.join(d, 'watch.json'))} --desktop")
+           f"{q(sys.executable)} {q(py)} --watch {q(os.path.join(d, 'watch.json'))} --baseline {q(os.path.join(d, 'baseline.json'))} --desktop")
     os.makedirs(agents, exist_ok=True)
     path = os.path.join(agents, LAUNCH_LABEL + ".plist")
     with open(path, "wb") as fh:
@@ -2892,7 +2897,8 @@ def install_agent(d, log, key=None):
                   "or it can't read Documents, Desktop or Downloads in the background.", file=sys.stderr)
         else:
             print(f"For cron (every 6 hours; a refused update keeps the last signed copy and says why):\n"
-                  f"  0 */6 * * * python3 {py} --update; python3 {py} --watch {os.path.join(d, 'watch.json')}", file=sys.stderr)
+                  f"  0 */6 * * * python3 {py} --update; python3 {py} --watch {os.path.join(d, 'watch.json')} "
+                  f"--baseline {os.path.join(d, 'baseline.json')}", file=sys.stderr)
     return rc
 
 
@@ -2987,9 +2993,12 @@ def main(argv):
         rows += check_skill_changes(skill_dirs(home=home, extra=FOUND_SKILL_DIRS), os.path.expanduser(args.skills_baseline),
                                     agent_inventory(rows, home))
     if args.watch:  # cron mode: say only what changed
+        # with --baseline: a new MCP server, hook or skill is reported once, when it appears, and never as "fixed" the run after
+        changed = [r for r in rows if r[0] in CHANGE_ITEMS and r[3] == "REVIEW"]
+        rows = [r for r in rows if r[0] not in CHANGE_ITEMS]
         new, fixed, first = watch_diff(rows + patch_rows(rows), os.path.expanduser(args.watch))
-        if new or fixed or first:
-            message = watch_message(new, fixed, first, rows)
+        if new or fixed or first or changed:
+            message = watch_message(new, fixed, first, rows, changed)
             print(message)
             notify(message, args.notify, args.mail, args.desktop)
         return 1 if any(r[3] == "AFFECTED" for r in rows) else 0

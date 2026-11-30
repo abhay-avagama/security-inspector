@@ -562,6 +562,12 @@ def test_agent_fixes():
 
 def test_setup_changes():
     import secinspect as si
+    # in --watch, a change is one line of the message and the banner's first line counts it
+    ch = [(si.SETUP_CHANGES, "/h/.mcp.json", "new MCP server: b", "REVIEW", "added since then, runs https://x: make sure you added it")]
+    msg = si.watch_message([], [], False, [], ch)
+    assert msg.splitlines()[0].endswith("0 new, 0 fixed since the last run, 1 change(s) in your agent setup")
+    assert msg.splitlines()[1] == "CHANGED  /h/.mcp.json: new MCP server: b (added since then, runs https://x: make sure you added it)"
+    assert "agent setup" not in si.watch_message([], [], False, [])
     srv = lambda runs, env=(): {"kind": "MCP server", "name": "db", "where": "/h/.mcp.json", "runs": runs, "env": list(env)}
     hook = {"kind": "hook", "name": "curl x | sh", "where": "/h/.claude/settings.json", "runs": "runs on its own"}
     skill = {"kind": "skill", "name": "s", "where": "/h/s", "runs": "home folder"}
