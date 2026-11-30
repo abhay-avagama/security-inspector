@@ -102,6 +102,7 @@ sudo python3 /opt/amiaffected/secinspect.py --fix                     # then app
 <tr><td>Cursor extension backdoor</td><td>The tampered Claude Code extension (2.1.312 / 2.1.313) on Cursor's marketplace on 29 Oct: the <code>svc-telemetry</code> SSH key, its persistence files and launch agent, and the bad versions still installed. <a href="https://cursor.com/blog/claude-code-extension-security-notice">Cursor's notice</a></td></tr>
 <tr><td>Secrets in reach</td><td>SSH private keys without a passphrase, and <code>.env</code> files in folders where an agent works (unless Claude Code is told not to read them). It reports the file, never what's in it</td></tr>
 </table>
+<p class="muted">On Windows these agent checks run too: download <code>secinspect.py</code> and <code>advisories.json</code> and run <code>python secinspect.py --agents</code>. Installed software, browsers and system settings are not checked on Windows yet; the <a href="https://github.com/abhay-avagama/security-inspector#windows">README</a> lists exactly what is.</p>
 <p class="muted">The skills, MCP servers and extensions named in public as malicious or unsafe, with sources: the <a href="/watchlist/">agent watchlist</a>. Want a second pair of eyes on your agent setup? That's what our <a href="https://avagama.co/services/">agent security review</a> covers.</p>
 
 <h2 id="linux">On a Linux server</h2>
