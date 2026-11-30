@@ -31,14 +31,14 @@ h2[id]{scroll-margin-top:4.5rem}
 </style>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "80f6571899284bf291a1308fcd194bde"}'></script><!-- End Cloudflare Web Analytics --></head>
 <body><header class="top"><nav aria-label="Site"><a class="brand" href="/">Am I affected?</a><ul>
-<li><a href="/#checks">Checks</a></li><li><a href="/#agents">Agents</a></li><li><a href="/#linux">Linux</a></li><li><a href="/advisories/">Advisories</a></li><li><a href="/watchlist/">Watchlist</a></li><li><a href="/changelog/">Changelog</a></li><li><a href="https://github.com/abhay-avagama/security-inspector">GitHub</a></li>
+<li><a href="/#checks">Checks</a></li><li><a href="/#agents">Agents</a></li><li><a href="/#linux">Linux</a></li><li><a href="/#windows">Windows</a></li><li><a href="/advisories/">Advisories</a></li><li><a href="/watchlist/">Watchlist</a></li><li><a href="/changelog/">Changelog</a></li><li><a href="https://github.com/abhay-avagama/security-inspector">GitHub</a></li>
 </ul></nav></header>
 <main>
 <h1>Am I affected?</h1>
 <p>One Python file that checks your machine for the Chrome bugs being exploited right now, the old browsers Puppeteer and Playwright leave behind, and the October 2026 PHP, Node.js, BIND, LiteLLM, GitLab and eMudhra issues, and tells you what to do about each one.</p>
 <div class="oss">
 <p class="badges"><a class="badge" href="https://github.com/abhay-avagama/security-inspector"><span>source</span><span>GitHub</span></a><a class="badge" href="https://github.com/abhay-avagama/security-inspector/blob/main/LICENSE"><span>licence</span><span>MIT</span></a><a class="badge" href="https://github.com/abhay-avagama/security-inspector#install-it-with-signed-updates"><span>releases</span><span>signed</span></a><span class="badge"><span>python</span><span>3.8+</span></span><span class="badge"><span>dependencies</span><span>none</span></span></p>
-<p><strong>Open source, so read it before you run it.</strong> Every line of the scanner, its advisory data and its tests is on <a href="https://github.com/abhay-avagama/security-inspector">GitHub</a>. Nothing about your machine is sent anywhere. Runs on macOS or Linux.</p>
+<p><strong>Open source, so read it before you run it.</strong> Every line of the scanner, its advisory data and its tests is on <a href="https://github.com/abhay-avagama/security-inspector">GitHub</a>. Nothing about your machine is sent anywhere. Runs on macOS and Linux; on <a href="#windows">Windows</a> it checks your AI agent setup.</p>
 </div>
 
 <div class="run"><pre id="cmd">curl -fsSL https://amiaffected.now/run | sh</pre><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(()=>{this.textContent='Copied'})">Copy</button></div>
@@ -102,9 +102,15 @@ sudo python3 /opt/amiaffected/secinspect.py --fix                     # then app
 <tr><td>Cursor extension backdoor</td><td>The tampered Claude Code extension (2.1.312 / 2.1.313) on Cursor's marketplace on 29 Oct: the <code>svc-telemetry</code> SSH key, its persistence files and launch agent, and the bad versions still installed. <a href="https://cursor.com/blog/claude-code-extension-security-notice">Cursor's notice</a></td></tr>
 <tr><td>Secrets in reach</td><td>SSH private keys without a passphrase, and <code>.env</code> files in folders where an agent works (unless Claude Code is told not to read them). It reports the file, never what's in it</td></tr>
 </table>
-<p class="muted">On Windows these agent checks run too: download <code>secinspect.py</code> and <code>advisories.json</code> and run <code>python secinspect.py --agents</code>. Installed software, browsers and system settings are not checked on Windows yet; the <a href="https://github.com/abhay-avagama/security-inspector#windows">README</a> lists exactly what is.</p>
+<p class="muted">These agent checks also run <a href="#windows">on Windows</a>.</p>
 <p class="muted">The skills, MCP servers and extensions named in public as malicious or unsafe, with sources: the <a href="/watchlist/">agent watchlist</a>. Want a second pair of eyes on your agent setup? That's what our <a href="https://avagama.co/services/">agent security review</a> covers.</p>
 
+<h2 id="windows">On Windows</h2>
+<p>On Windows the tool checks your AI agent setup: MCP servers in Claude Desktop, Claude Code, Cursor, VS Code, Codex and Gemini configs against the advisory list, unpinned servers, skills, hooks, permission settings, the installed Claude Code and Codex, SSH keys without a passphrase, <code>.env</code> files where an agent works, and the Windows certificate store. It needs Python 3.8 or newer (python.org or the Microsoft Store). In PowerShell or Command Prompt, from an empty folder:</p>
+<pre>curl.exe -fsSLO https://amiaffected.now/secinspect.py
+curl.exe -fsSLO https://amiaffected.now/advisories.json
+python secinspect.py --agents</pre>
+<p class="muted">Installed software, browsers and system settings are <strong>not</strong> checked on Windows yet, so a clean result says nothing about those; the tool says so when it starts. The one-line installer, <code>--fix</code>, <code>--install</code> and <code>--watch</code> aren't there yet either. It is tested on GitHub's Windows machines, not yet on many real PCs: <a href="https://github.com/abhay-avagama/security-inspector/issues">tell us</a> what breaks. Details in the <a href="https://github.com/abhay-avagama/security-inspector#windows">README</a>.</p>
 <h2 id="linux">On a Linux server</h2>
 <p>It reads <code>/etc/os-release</code>, lists every installed package with <code>dpkg</code> or <code>rpm</code>, and matches it against the distro vendor's own security notices, with anything on CISA's exploited list first. The notices are downloaded to the server and matched there; the package list isn't sent anywhere. Distro builds are judged by the vendor's fixed version, so a patched server isn't flagged just because the version number looks old. <a href="https://github.com/abhay-avagama/security-inspector#every-installed-package-against-the-vendors-notices">How it works</a>.</p>
 <table>
