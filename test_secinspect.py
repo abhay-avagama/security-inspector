@@ -261,6 +261,16 @@ def test_web_apps():
         ADV_WP["version_files"] = [f"{d}/*/wp-includes/version.php"]
         got = {os.path.basename(r[1]): r[3] for r in check_version(ADV_WP)}
     assert got == {"old": "AFFECTED", "new": "OK", "ancient": "AFFECTED"}, got
+    # Drupal: core/lib/Drupal.php, at the site root or under web/ (composer layout); 11.2 and 10.5 are end of life
+    dr = dict(ADV["Drupal"])
+    with tempfile.TemporaryDirectory() as d:
+        for site, v, sub in (("a", "11.4.13", ""), ("b", "11.4.14", "web/"), ("c", "10.6.23", ""), ("d", "11.2.9", ""), ("e", "10.6.22", "web/")):
+            os.makedirs(f"{d}/{site}/{sub}core/lib")
+            open(f"{d}/{site}/{sub}core/lib/Drupal.php", "w").write(f"<?php\nclass Drupal {{\n  const VERSION = '{v}';\n")
+        dr["version_files"] = [g.replace("/var/www/*", d + "/*") for g in dr["version_files"] if g.startswith("/var/www/*/") and "/*/*/" not in g]
+        got = {r[1][len(d) + 1]: (r[3], r[4]) for r in check_version(dr)}
+    assert {k: v[0] for k, v in got.items()} == {"a": "AFFECTED", "b": "OK", "c": "OK", "d": "AFFECTED", "e": "AFFECTED"}, got
+    assert got["a"][1].startswith("upgrade to 11.4.14+, run update.php") and "end-of-life" in got["d"][1], got
 
 
 def test_zero_day():
@@ -358,7 +368,7 @@ def test_zero_day():
     api = [{"cycle": "27", "eol": False}, {"cycle": "26", "eol": "2026-12-01", "lts": True}, {"cycle": "25", "eol": "2026-01-01"},
            {"cycle": "24", "eol": "2030-01-01", "lts": True}, {"cycle": "1", "eol": "2010-01-01"}]
     cycles, newest = w.eol_cycles(api)
-    assert newest == "24" if date.today().isoformat() > "2026-12-01" else newest == "26"  # newest LTS still supported
+    assert newest == "24" if date.today().isoformat() >= "2026-12-01" else newest == "26"  # newest LTS still supported; ended on its end date
     assert "1" not in cycles and cycles["27"] is False
     p = {"items": ["Node.js"], "slug": "nodejs", "cycles": dict(cycles)}
     assert w.eol_candidates([p], {"nodejs": api}) == []
@@ -924,6 +934,18 @@ def test_queue_nov3():
     assert rows("/var/lib/tomcat9/webapps/roller.war", roller("6.1.4")) == [("Apache Roller", "6.1.4", "AFFECTED")]
     assert rows("/opt/tomcat/webapps/roller.war", roller("6.1.5")) == [("Apache Roller", "6.1.5", "AFFECTED")]
     assert rows("/opt/tomcat/webapps/roller.war", roller("6.1.6")) == [("Apache Roller", "6.1.6", "OK")]
+    # pgjdbc: the jar by name, also the .jre7 builds; Testcontainers ships another "postgresql" artifact (1.x, 2.x) that must not match
+    pg = "pgjdbc (PostgreSQL JDBC driver)"
+    assert rows("/app/lib/postgresql-42.7.14.jar", b"") == [(pg, "42.7.14", "REVIEW")]
+    assert rows("/app/lib/postgresql-42.7.14.jre7.jar", b"") == [(pg, "42.7.14.jre7", "REVIEW")]
+    assert rows("/app/lib/postgresql-9.4.1212.jar", b"") == [(pg, "9.4.1212", "REVIEW")]
+    assert rows("/app/lib/postgresql-42.7.15.jar", b"") == [(pg, "42.7.15", "OK")]
+    assert rows("/h/.m2/repository/org/testcontainers/postgresql/1.21.3/postgresql-1.21.3.jar", b"") == [(pg, "1.21.3", "OK")]
+    assert rows("/app.war", jar({"WEB-INF/lib/postgresql-42.6.0.jar": b""})) == [(pg, "42.6.0", "REVIEW")]
+    # MONAI Label (CISA KEV): 0.8.5 and earlier
+    assert rows("/v/site-packages/monailabel-0.8.5.dist-info/METADATA", b"") == [("MONAI Label", "0.8.5", "AFFECTED")]
+    assert rows("/v/site-packages/monailabel-0.8.6.dist-info/METADATA", b"") == [("MONAI Label", "0.8.6", "OK")]
+    assert rows("/p/requirements.txt", b"monailabel==0.8.4\n") == [("MONAI Label", "0.8.4", "AFFECTED")]
     # a war on disk is opened in place, so one past MAX_READ (read() gives b"") is still checked
     with tempfile.TemporaryDirectory() as d:
         open(f"{d}/roller.war", "wb").write(roller("5.2.4"))

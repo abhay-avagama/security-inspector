@@ -86,7 +86,9 @@ sudo python3 /opt/amiaffected/secinspect.py --fix                     # then app
 <tr><td>@fastify/http-proxy</td><td>CVE-2026-120213: prefix escape in 9.0.0 to 11.6.5, read from package-lock, pnpm, yarn and bun lockfiles</td></tr>
 <tr><td>FreeRDP</td><td>CVE-2026-121392: certificate check bypass, fixed in 3.32.2</td></tr>
 <tr><td>PostgreSQL</td><td>The 12 Nov 2026 release (53 CVEs, most of them code execution by a user who can create objects, plus pg_dump, pg_restore and vacuumdb client bugs): fixed in 18.7 / 17.12 / 16.16 / 15.20 / 14.25, the last release of 14, and in 19.0. Homebrew, Postgres.app, Debian/Ubuntu and PGDG installs</td></tr>
-<tr><td>psqlODBC, pgAdmin 4</td><td>The 2 Nov psqlODBC batch (fixed in 18.00.0006) and the 30 Oct pgAdmin CVEs, whose fixes aren't released yet</td></tr>
+<tr><td>psqlODBC, pgAdmin 4</td><td>The three November psqlODBC batches (31 CVEs, fixed in 18.00.0008) and the 30 Oct pgAdmin CVEs, whose fixes aren't released yet</td></tr>
+<tr><td>pgjdbc</td><td>The PostgreSQL JDBC driver, 8 CVEs fixed in 42.7.15 on 23 Nov (quoted text can run as SQL): postgresql jars on disk and inside wars, flagged for review</td></tr>
+<tr><td>MONAI Label</td><td>CVE-2026-133968, exploited (CISA KEV): an upload endpoint with no login writes files anywhere. monailabel 0.8.5 or older, installed or pinned; fixed in 0.8.6</td></tr>
 <tr><td>eMudhra CA</td><td>Whether each trust store (OpenSSL, certifi, Keychain, Java, Firefox, Windows) would accept the cracked intermediates</td></tr>
 </table>
 
@@ -135,6 +137,7 @@ python secinspect.py --agents</pre>
 <tr><td>Databases</td><td>MariaDB (CVE-2026-85746 and more), MySQL (Oracle's October 2026 patch update: 98 fixes, 29 without a login; the 17 Nov update, whose fix isn't public yet, is flagged for review), MongoDB (CVE-2026-82067)</td></tr>
 <tr><td>Libraries</td><td>Brotli (CVE-2026-111497, CISA KEV)</td></tr>
 <tr><td>Apps</td><td>WordPress core, Nextcloud's built-in Collabora server, Plex and Zammad (all CISA KEV)</td></tr>
+<tr><td>Drupal</td><td>CVE-2026-132165 and CVE-2026-136716, both exploited (CISA KEV): the installer lets anyone take over the site. Drupal core below 11.4.14 / 11.3.23 / 10.6.23 in /var/www, /srv and ~/public_html</td></tr>
 <tr><td>WordPress plugins</td><td>ACF Extended PRO, s2Member, Ultra Addons for Contact Form 7 and BuddyPress XProfile Image Field (unauthenticated code execution or file deletion, Nov 2026)</td></tr>
 <tr><td>Control Web Panel</td><td>CVE-2026-77876 and CVE-2026-73696: flags CWP so you can confirm it's on 1.29+</td></tr>
 </table>

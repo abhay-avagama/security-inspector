@@ -76,7 +76,9 @@ version-feed technologies, so they aren't tracked this way — refresh them from
 | **@fastify/http-proxy** CVE-2026-120213 | Resolved versions in `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` and `bun.lock`. 9.0.0 to 11.6.5 affected, fixed in 11.6.6. |
 | **FreeRDP** CVE-2026-121392 | `--version` of xfreerdp / sdl-freerdp on PATH, Homebrew and `/usr/bin`. Fixed in 3.32.2; distro builds may carry a backported fix. |
 | **PostgreSQL** Nov 2026 release (53 CVEs, most of them code execution by a user who can create objects; client: pg_dump, pg_restore, vacuumdb, reindexdb) and the Aug 2026 one | `postgres --version` and `psql --version` in Debian/Ubuntu (`/usr/lib/postgresql/*`), PGDG (`/usr/pgsql-*`), Homebrew and Postgres.app. Fixed in 18.7 / 17.12 / 16.16 / 15.20 / 14.25; 14.25 is the last release of 14, and 13 and older are end-of-life. |
-| **psqlODBC** CVE-2026-120057 to 120067 | Flags the installed driver library for review: fixed in 18.00.0006, distro packages may lag. |
+| **psqlODBC** CVE-2026-120057 to 120067, 136499 to 136515, 138404 to 138406 | Flags the installed driver library for review: the three November batches are fixed in 18.00.0008, distro packages may lag. |
+| **pgjdbc** (PostgreSQL JDBC driver) CVE-2026-134841 to 134848 | `postgresql-<version>.jar` on disk, in `~/.m2` and Gradle caches, and inside wars and fat jars. 42.7.14 and older is flagged for review (not known exploited): quoted text can run as SQL, and some ssl settings don't enforce TLS. Fixed in 42.7.15. |
+| **MONAI Label** CVE-2026-133968 (CISA KEV, exploited) | Installed copies (`site-packages`) and lockfile pins of `monailabel` 0.8.5 or older: a file upload endpoint that needs no login writes anywhere on the server. Fixed in 0.8.6. |
 | **pgAdmin 4** CVE-2026-116249 to 116252 | The macOS app's version and pip installs. Fixes are merged after 9.18 but not released yet, so 9.18 and older are flagged for review. |
 | **eMudhra CA** (RHSB-2026-012) | Tests whether each trust store would accept the cracked eMudhra intermediates. See below. |
 
@@ -306,6 +308,7 @@ upstream fixes, and `--fix` offers `brew upgrade` for them.
 | **Brotli** CVE-2026-111497 (CISA KEV) | The system library that web servers, curl and PHP use. |
 | **Plex**, **Zammad** (CISA KEV) | Their vendor packages. |
 | **WordPress** CVE-2026-87902, CVE-2026-119977 (both CISA KEV) | `wp-includes/version.php` under `/var/www`, `/srv` and `~/public_html`. |
+| **Drupal** CVE-2026-132165, CVE-2026-136716 (both CISA KEV, exploited) | `core/lib/Drupal.php` under `/var/www`, `/srv` and `~/public_html`, at the site root or under `web/`. Below 11.4.14 / 11.3.23 / 10.6.23 is flagged; 11.2, 10.5 and older get no fix. After updating, run `update.php` and block `install.php`. Drupal 7 isn't read. |
 | **WordPress plugins**: ACF Extended PRO (CVE-2026-120534), s2Member (CVE-2026-86596), Ultra Addons for CF7 (CVE-2026-102435), BuddyPress XProfile Image Field (CVE-2026-120518) | The plugin's `Version:` header in `wp-content/plugins/` under the same web roots. BuddyPress XProfile Image Field has no fix and is gone from wordpress.org: delete it. |
 | **Control Web Panel** CVE-2026-77876, CVE-2026-73696 | Flags `/usr/local/cwpsrv` for review: CWP doesn't keep a version file we can trust, so confirm the panel shows 1.29+. |
 | **Nextcloud** built-in Collabora CODE, CVE-2026-110447 (CISA KEV) | The `richdocumentscode` app in the same web roots. |

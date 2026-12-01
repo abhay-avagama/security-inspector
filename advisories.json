@@ -48,7 +48,7 @@
       "branch_width": 2,
       "after_fix": "restart PHP-FPM/workers",
       "feed": "php",
-      "checked": "2026-11-26T09:00:00Z"
+      "checked": "2026-12-01T06:00:00Z"
     },
     {
       "name": "FrankenPHP",
@@ -382,7 +382,7 @@
     },
     {
       "name": "GitLab",
-      "about": "25 Nov 2026: 13 CVEs fixed in 19.6.2 / 19.5.9 / 19.4.11, all medium or low (the worst exposes session cookies through dependency proxy auth, 6.7; an unauthenticated Service Desk email bug and an SSRF in the MCP server's OAuth handler); 20 Nov: CVE-2026-132825, critical heap overflow in the bundled Ruby's string case conversion (19.6.1 / 19.5.8 / 19.4.10). Older lines only got the Ruby, Git and GPGME backports (19.3.10, 19.2.11 ... 18.11.15), not the GitLab fixes. 16 Nov 2026: 37 CVEs (two stored XSS at CVSS 8.7, a CI/CD job authorization race); 10 Nov: CVE-2026-105437, critical heap overflow in the bundled git that runs commands in Gitaly (16.2 onwards, no fix for 19.2 or older); before that CVE-2026-110264 (CVSS 10.0 regex RCE) and the exploited CVE-2026-97229 (CISA KEV, public Metasploit module)",
+      "about": "25 Nov 2026: 13 CVEs fixed in 19.6.2 / 19.5.9 / 19.4.11, all medium or low (the worst exposes session cookies through dependency proxy auth, 6.7; an unauthenticated Service Desk email bug and an SSRF in the MCP server's OAuth handler); 20 Nov: CVE-2026-132825, critical heap overflow in the bundled Ruby's string case conversion (19.6.1 / 19.5.8 / 19.4.10). Older lines only got the Ruby, Git and GPGME backports (19.3.10, 19.2.11 ... 18.11.15), not the GitLab fixes. 16 Nov 2026: 37 CVEs (two stored XSS at CVSS 8.7, a CI/CD job authorization race); 10 Nov: CVE-2026-105437, critical heap overflow in the bundled git that runs commands in Gitaly (16.2 onwards, no fix for 19.2 or older); before that CVE-2026-110264 (CVSS 10.0 regex RCE) and the exploited CVE-2026-97229 (CISA KEV, public Metasploit module). cve.now lists proofs of concept on GitHub since 26 Nov for nine of the older ones, among them CVE-2026-88765 (EE: importing a crafted project export runs code through Advanced Search indexing; fixed back in 19.3.2 / 19.2.6 / 19.1.8), CVE-2026-105777 (internal credentials in response headers, no login needed) and CVE-2026-15723 (LDAP account takeover): one more reason not to stay on an old line",
       "source": "https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-6-2-released/",
       "cves": [
         "CVE-2026-132825",
@@ -449,7 +449,10 @@
         "CVE-2026-18241",
         "CVE-2026-18491",
         "CVE-2026-97187",
-        "CVE-2026-85778"
+        "CVE-2026-85778",
+        "CVE-2026-78252",
+        "CVE-2026-87719",
+        "CVE-2026-88765"
       ],
       "version_file": "/opt/gitlab/embedded/service/gitlab-rails/VERSION",
       "not_found": "self-managed only; GitLab.com is already patched",
@@ -460,7 +463,7 @@
       ],
       "branch_width": 2,
       "feed": "gitlab",
-      "checked": "2026-11-25T21:55:00Z"
+      "checked": "2026-12-01T06:00:00Z"
     },
     {
       "name": "WordPress",
@@ -510,6 +513,40 @@
       "branch_width": 2,
       "after_fix": "block PHP under wp-content/upgrade/ while upgrading, then check for unknown plugins and admin users",
       "not_found": "no WordPress found in /var/www, /srv or ~/public_html"
+    },
+    {
+      "name": "Drupal",
+      "about": "CVE-2026-132165 (SA-CORE-2026-017) and CVE-2026-136716 (SA-CORE-2026-019), both exploited (CISA KEV; attacks seen from 19 Nov 2026): anyone who can reach install.php can try to reinstall the site, which ends in a takeover or code running on the server. Fixed in 11.4.14 / 11.3.23 / 10.6.23; 11.2, 10.5 and older get no fix. Updating is not enough on its own: update.php must run, and the installer should be blocked. Drupal 8 and later are read; Drupal 7 isn't",
+      "source": "https://www.drupal.org/sa-core-2026-019",
+      "cves": [
+        "CVE-2026-132165",
+        "CVE-2026-136716"
+      ],
+      "version_files": [
+        "/var/www/*/core/lib/Drupal.php",
+        "/var/www/*/web/core/lib/Drupal.php",
+        "/var/www/*/*/core/lib/Drupal.php",
+        "/var/www/*/*/web/core/lib/Drupal.php",
+        "/srv/*/core/lib/Drupal.php",
+        "/srv/*/web/core/lib/Drupal.php",
+        "/srv/*/*/core/lib/Drupal.php",
+        "/srv/*/*/web/core/lib/Drupal.php",
+        "/home/*/public_html/core/lib/Drupal.php",
+        "/home/*/public_html/web/core/lib/Drupal.php",
+        "/home/*/*/public_html/core/lib/Drupal.php",
+        "/home/*/*/public_html/web/core/lib/Drupal.php",
+        "/usr/share/drupal*/core/lib/Drupal.php"
+      ],
+      "version_regex": "const VERSION = '([^']+)'",
+      "match_required": true,
+      "fixed": [
+        "11.4.14",
+        "11.3.23",
+        "10.6.23"
+      ],
+      "branch_width": 2,
+      "after_fix": "run update.php, block install.php (drupal.org: securing the installer), then check the logs and the user 1 account for changes you didn't make",
+      "not_found": "no Drupal found in /var/www, /srv or ~/public_html"
     },
     {
       "name": "Nextcloud Collabora CODE",
@@ -1018,7 +1055,7 @@
       "branch_width": 1,
       "after_fix": "restart PostgreSQL (and reindex pg_trgm GiST and bpchar B-tree indexes, and take a new full backup if you use incremental ones)",
       "feed": "postgresql",
-      "checked": "2026-11-22T00:00:00Z",
+      "checked": "2026-12-01T06:00:00Z",
       "plan": [
         "Update PostgreSQL to 18.7 / 17.12 / 16.16 / 15.20 / 14.25 and restart it",
         "sudo apt update && sudo apt upgrade   # dnf: sudo dnf upgrade 'postgresql*'   Homebrew: brew upgrade postgresql@<major>; then restart the server"
@@ -1067,8 +1104,8 @@
     },
     {
       "name": "psqlODBC",
-      "about": "12 CVEs published 2 Nov 2026 (CVE-2026-120057 to 120067 and more): a malicious or spoofed server can corrupt memory in apps using the ODBC driver; fixed in 18.00.0006",
-      "source": "https://github.com/postgresql-interfaces/psqlodbc/security/advisories/GHSA-6rmx-9q62-4w6m",
+      "about": "Three batches in November 2026, 31 CVEs: 2 Nov (CVE-2026-120057 to 120067, fixed in 18.00.0006), 25 Nov (CVE-2026-136499 to 136515, fixed in 18.00.0007: SQL injection through multibyte encodings and through names the driver puts in its own queries, memory corruption from a malicious or spoofed server, an SSLmode spelling that connects without TLS) and 29 Nov (CVE-2026-138404 to 138406, fixed in 18.00.0008: the debug log keeps the password, and on Windows another local user's DLL can load). None known exploited",
+      "source": "https://github.com/postgresql-interfaces/psqlodbc/security/advisories",
       "cves": [
         "CVE-2026-120057",
         "CVE-2026-120058",
@@ -1080,7 +1117,27 @@
         "CVE-2026-120064",
         "CVE-2026-120065",
         "CVE-2026-120066",
-        "CVE-2026-120067"
+        "CVE-2026-120067",
+        "CVE-2026-136499",
+        "CVE-2026-136500",
+        "CVE-2026-136501",
+        "CVE-2026-136502",
+        "CVE-2026-136503",
+        "CVE-2026-136504",
+        "CVE-2026-136505",
+        "CVE-2026-136506",
+        "CVE-2026-136507",
+        "CVE-2026-136508",
+        "CVE-2026-136509",
+        "CVE-2026-136510",
+        "CVE-2026-136511",
+        "CVE-2026-136512",
+        "CVE-2026-136513",
+        "CVE-2026-136514",
+        "CVE-2026-136515",
+        "CVE-2026-138404",
+        "CVE-2026-138405",
+        "CVE-2026-138406"
       ],
       "present_paths": [
         "/usr/lib/*/odbc/psqlodbc*.so",
@@ -1089,9 +1146,9 @@
         "/opt/homebrew/opt/psqlodbc/lib/psqlodbc*.so",
         "/usr/local/opt/psqlodbc/lib/psqlodbc*.so"
       ],
-      "review_note": "the PostgreSQL ODBC driver is installed: make sure it's 18.00.0006 or later (distro packages may lag), and only connect it to servers you trust over verified TLS",
+      "review_note": "the PostgreSQL ODBC driver is installed: make sure it's 18.00.0008 or later (distro packages may lag), and only connect it to servers you trust over verified TLS",
       "plan": [
-        "Update psqlODBC to 18.00.0006+",
+        "Update psqlODBC to 18.00.0008+",
         "brew upgrade psqlodbc   # Linux: sudo apt update && sudo apt upgrade (odbc-postgresql)  dnf: sudo dnf upgrade postgresql-odbc"
       ]
     },
@@ -1279,6 +1336,55 @@
       "plan": [
         "Update Apache Roller to 6.1.6+ and restart Tomcat",
         "replace webapps/roller.war with the one from apache-roller-6.1.7-binary.zip (roller.apache.org/downloads), keep roller-custom.properties in Tomcat's lib folder, and restart Tomcat"
+      ]
+    },
+    {
+      "name": "pgjdbc (PostgreSQL JDBC driver)",
+      "package": "postgresql",
+      "ecosystem": "maven",
+      "about": "42.7.15 (23 Nov 2026) fixes 8 CVEs, CVE-2026-134841 to 134848, five of them high: text an app quoted correctly can run as SQL (JDBC escapes, dollar quotes, simple query mode), a database user can get their own operator or type used by the driver's catalog queries, and some ssl settings don't enforce TLS. Everything up to 42.7.14; none known exploited, so this is listed for review",
+      "source": "https://github.com/pgjdbc/pgjdbc/security/advisories",
+      "cves": [
+        "CVE-2026-134841",
+        "CVE-2026-134842",
+        "CVE-2026-134843",
+        "CVE-2026-134844",
+        "CVE-2026-134845",
+        "CVE-2026-134846",
+        "CVE-2026-134847",
+        "CVE-2026-134848"
+      ],
+      "bad_ranges": [
+        [
+          "8.0",
+          "42.7.14.99"
+        ]
+      ],
+      "status": "REVIEW",
+      "cleanup": "update the PostgreSQL JDBC driver to 42.7.15+ (org.postgresql:postgresql in Maven or Gradle; Spring Boot: set postgresql.version) and restart the app. A jar inside an app you didn't build is fixed by updating that app",
+      "plan": [
+        "Update the PostgreSQL JDBC driver to 42.7.15+",
+        "set org.postgresql:postgresql to 42.7.15 in pom.xml or build.gradle (Spring Boot: postgresql.version), rebuild and restart   # bundled in a product: update the product"
+      ]
+    },
+    {
+      "name": "MONAI Label",
+      "package": "monailabel",
+      "ecosystem": "pypi",
+      "about": "CVE-2026-133968 (CVSS 9.8, CISA KEV, exploited since September 2026): the image name sent to PUT /datastore/image can point outside the datastore, so anyone who reaches the server writes files where they like and gets code running. Login is off by default. 0.8.5 and earlier; fixed in 0.8.6",
+      "source": "https://github.com/advisories/GHSA-2f43-rwqm-6h67",
+      "cves": [
+        "CVE-2026-133968"
+      ],
+      "bad_range": [
+        "0",
+        "0.8.5"
+      ],
+      "cleanup": "upgrade to 0.8.6+ (0.8.8 is current) and restart the server; if it was reachable from outside, look for files you didn't put there and rotate the credentials it held",
+      "lock_note": "lockfile pins monailabel 0.8.5 or older: update to 0.8.6+",
+      "plan": [
+        "Update MONAI Label",
+        "pip install -U 'monailabel>=0.8.6'   # in each environment listed, then restart the server"
       ]
     },
     {
@@ -2083,11 +2189,11 @@
       "openclaw-core"
     ]
   },
-  "agent_feed": {"name": "AI agent: MCP server advisories", "about": "Known vulnerabilities in the MCP servers your agents start: the package and version in each MCP config (or the version npx last fetched) matched against advisories compiled from OSV for the watched packages. Matched on this machine, from this signed file; nothing is sent", "source": "https://osv.dev", "checked": "2026-11-26T18:15:18Z", "watch": {"npm": ["@agentdeskai/browser-tools-mcp", "@akoskm/create-mcp-server-stdio", "@anthropic-ai/claude-code", "@aws/mcp", "@azure/mcp", "@browsermcp/mcp", "@cloudflare/mcp-server-cloudflare", "@cyanheads/git-mcp-server", "@executeautomation/playwright-mcp-server", "@heroku/mcp-server", "@hubspot/mcp-server", "@mastra/mcp", "@mcp-use/cli", "@modelcontextprotocol/inspector", "@modelcontextprotocol/sdk", "@modelcontextprotocol/server-everything", "@modelcontextprotocol/server-filesystem", "@modelcontextprotocol/server-github", "@modelcontextprotocol/server-memory", "@modelcontextprotocol/server-puppeteer", "@notionhq/notion-mcp-server", "@openai/codex", "@playwright/mcp", "@sentry/mcp-server", "@stripe/mcp", "@supabase/mcp-server-supabase", "@upstash/context7-mcp", "@vercel/mcp-adapter", "@wonderwhy-er/desktop-commander", "chrome-devtools-mcp", "desktop-commander", "exa-mcp-server", "fastmcp", "figma-developer-mcp", "firecrawl-mcp", "github-kanban-mcp-server", "lighthouse-mcp", "markdownify-mcp", "mcp-framework", "mcp-handler", "mcp-markdownify-server", "mcp-proxy", "mcp-remote", "mcp-server-commands", "mcp-server-kubernetes", "mcp-use", "n8n-mcp", "postmark-mcp", "supergateway", "task-master-ai", "tavily-mcp", "xcodebuildmcp"], "PyPI": ["awslabs.core-mcp-server", "blender-mcp", "chroma-mcp", "duckduckgo-mcp-server", "excel-mcp-server", "fastmcp", "jupyter-mcp-server", "kubernetes-mcp-server", "langchain-mcp-adapters", "markitdown-mcp", "mcp", "mcp-atlassian", "mcp-proxy", "mcp-run-python", "mcp-scan", "mcp-server-docker", "mcp-server-fetch", "mcp-server-git", "mcp-server-kubernetes", "mcp-server-qdrant", "mcp-server-sqlite", "mcp-server-time", "mcp-ssh-manager", "mcp-use", "mcpo", "oxylabs-mcp", "serena-agent"]}, "packages": [
+  "agent_feed": {"name": "AI agent: MCP server advisories", "about": "Known vulnerabilities in the MCP servers your agents start: the package and version in each MCP config (or the version npx last fetched) matched against advisories compiled from OSV for the watched packages. Matched on this machine, from this signed file; nothing is sent", "source": "https://osv.dev", "checked": "2026-12-01T18:21:08Z", "watch": {"npm": ["@agentdeskai/browser-tools-mcp", "@akoskm/create-mcp-server-stdio", "@anthropic-ai/claude-code", "@aws/mcp", "@azure/mcp", "@browsermcp/mcp", "@cloudflare/mcp-server-cloudflare", "@cyanheads/git-mcp-server", "@executeautomation/playwright-mcp-server", "@heroku/mcp-server", "@hubspot/mcp-server", "@mastra/mcp", "@mcp-use/cli", "@modelcontextprotocol/inspector", "@modelcontextprotocol/sdk", "@modelcontextprotocol/server-everything", "@modelcontextprotocol/server-filesystem", "@modelcontextprotocol/server-github", "@modelcontextprotocol/server-memory", "@modelcontextprotocol/server-puppeteer", "@notionhq/notion-mcp-server", "@openai/codex", "@playwright/mcp", "@sentry/mcp-server", "@stripe/mcp", "@supabase/mcp-server-supabase", "@upstash/context7-mcp", "@vercel/mcp-adapter", "@wonderwhy-er/desktop-commander", "chrome-devtools-mcp", "desktop-commander", "exa-mcp-server", "fastmcp", "figma-developer-mcp", "firecrawl-mcp", "github-kanban-mcp-server", "lighthouse-mcp", "markdownify-mcp", "mcp-framework", "mcp-handler", "mcp-markdownify-server", "mcp-proxy", "mcp-remote", "mcp-server-commands", "mcp-server-kubernetes", "mcp-use", "n8n-mcp", "postmark-mcp", "supergateway", "task-master-ai", "tavily-mcp", "xcodebuildmcp"], "PyPI": ["awslabs.core-mcp-server", "blender-mcp", "chroma-mcp", "duckduckgo-mcp-server", "excel-mcp-server", "fastmcp", "jupyter-mcp-server", "kubernetes-mcp-server", "langchain-mcp-adapters", "markitdown-mcp", "mcp", "mcp-atlassian", "mcp-proxy", "mcp-run-python", "mcp-scan", "mcp-server-docker", "mcp-server-fetch", "mcp-server-git", "mcp-server-kubernetes", "mcp-server-qdrant", "mcp-server-sqlite", "mcp-server-time", "mcp-ssh-manager", "mcp-use", "mcpo", "oxylabs-mcp", "serena-agent"]}, "packages": [
       {"ecosystem": "PyPI", "package": "blender-mcp", "advisories": [{"id": "CVE-2026-66004", "osv": "GHSA-4h8q-hh2j-755w", "severity": "MODERATE", "ranges": [["0", "1.6.5"]], "summary": "BlenderMCP path traversal in download_polyhaven_asset allows arbitrary file writes"}]},
       {"ecosystem": "PyPI", "package": "excel-mcp-server", "advisories": [{"id": "CVE-2026-40576", "osv": "GHSA-j98m-w3xp-9f56", "severity": "CRITICAL", "ranges": [["0", "0.1.8"]], "summary": "excel-mcp-server has a Path Traversal issue"}]},
       {"ecosystem": "PyPI", "package": "fastmcp", "advisories": [{"id": "CVE-2025-62800", "osv": "GHSA-mxxr-jv3v-6pgc", "severity": "MODERATE", "ranges": [["0", "2.13.0"]], "summary": "FastMCP vulnerable to reflected XSS in client's callback page"}, {"id": "CVE-2025-62801", "osv": "GHSA-rj5c-58rq-j5g5", "severity": "MODERATE", "ranges": [["0", "2.13.0"]], "summary": "FastMCP vulnerable to windows command injection in FastMCP Cursor installer via server_name"}, {"id": "CVE-2025-64340", "osv": "GHSA-m8x7-r2rg-vh5g", "severity": "MODERATE", "ranges": [["0", "3.2.0"]], "summary": "FastMCP has a Command Injection vulnerability - Gemini CLI"}, {"id": "CVE-2025-69196", "osv": "GHSA-5h2m-4q8j-pqpj", "severity": "HIGH", "ranges": [["0", "2.14.2"]], "summary": "FastMCP OAuth Proxy token reuse across MCP servers"}, {"id": "CVE-2026-27124", "osv": "GHSA-rww4-4w9c-7733", "severity": "HIGH", "ranges": [["0", "3.2.0"]], "summary": "FastMCP: Missing Consent Verification in OAuth Proxy Callback Facilitates Confused Deputy Vulnerabilities"}, {"id": "CVE-2026-32871", "osv": "GHSA-vv7q-7jx5-f767", "severity": "CRITICAL", "ranges": [["0", "3.2.0"]], "summary": "FastMCP OpenAPI Provider has an SSRF & Path Traversal Vulnerability"}, {"id": "GHSA-7xgj-8392-5q4r", "osv": "GHSA-7xgj-8392-5q4r", "severity": "MODERATE", "ranges": [["3.0.0", "3.4.10"], ["4.0.0", "4.1.2"]], "summary": "FastMCP: Post-transform component authorization is skipped on direct calls"}, {"id": "GHSA-c2jp-c369-7pvx", "osv": "GHSA-c2jp-c369-7pvx", "severity": "HIGH", "ranges": [["0", "2.13.0"]], "summary": "FastMCP Auth Integration Allows for Confused Deputy Account Takeover"}, {"id": "GHSA-rcfx-77hg-w2wv", "osv": "GHSA-rcfx-77hg-w2wv", "severity": "HIGH", "ranges": [["0", "2.14.0"]], "summary": "FastMCP updated to MCP 1.23+ due to CVE-2025-66416"}, {"id": "GHSA-vqqp-x5qm-5qp4", "osv": "GHSA-vqqp-x5qm-5qp4", "severity": "MODERATE", "ranges": [["4.0.0a1", "4.1.2"]], "summary": "FastMCP MCP client wrappers construct M2M OAuth providers without issuer binding — client secret redirectable "}]},
-      {"ecosystem": "PyPI", "package": "jupyter-mcp-server", "advisories": [{"id": "CVE-2026-77318", "osv": "GHSA-24pw-rf5p-mgp7", "severity": "HIGH", "ranges": [["0", "1.0.3"]], "summary": "Jupyter MCP Server: Unauthenticated management routes can hijack the Jupyter backend in standalone HTTP mode"}, {"id": "CVE-2026-77359", "osv": "GHSA-9x8x-crjq-g64h", "severity": "CRITICAL", "ranges": [["0", "1.0.3"]], "summary": "Jupyter MCP Server: Browser DNS rebinding can hijack the Jupyter backend through management routes"}]},
+      {"ecosystem": "PyPI", "package": "jupyter-mcp-server", "advisories": [{"id": "CVE-2026-137189", "osv": "GHSA-f8rf-rcrx-h6r9", "severity": "CRITICAL", "ranges": [["0", "2.1.3"]], "summary": "Jupyter MCP Server: Host-header spoof bypasses the CVE-2026-77359/GHSA-9x8x-crjq-g64h fix"}, {"id": "CVE-2026-77318", "osv": "GHSA-24pw-rf5p-mgp7", "severity": "HIGH", "ranges": [["0", "1.0.3"]], "summary": "Jupyter MCP Server: Unauthenticated management routes can hijack the Jupyter backend in standalone HTTP mode"}, {"id": "CVE-2026-77359", "osv": "GHSA-9x8x-crjq-g64h", "severity": "CRITICAL", "ranges": [["0", "1.0.3"]], "summary": "Jupyter MCP Server: Browser DNS rebinding can hijack the Jupyter backend through management routes"}]},
       {"ecosystem": "PyPI", "package": "mcp", "advisories": [{"id": "CVE-2025-53365", "osv": "GHSA-j975-95f5-7wqh", "severity": "HIGH", "ranges": [["0", "1.10.0"]], "summary": "MCP Python SDK has Unhandled Exception in Streamable HTTP Transport, Leading to Denial of Service"}, {"id": "CVE-2025-53366", "osv": "GHSA-3qhf-m339-9g5v", "severity": "HIGH", "ranges": [["0", "1.9.4"]], "summary": "MCP Python SDK vulnerability in the FastMCP Server causes validation error, leading to DoS"}, {"id": "CVE-2025-66416", "osv": "GHSA-9h52-p55h-vw2f", "severity": "HIGH", "ranges": [["0", "1.23.0"]], "summary": "Model Context Protocol (MCP) Python SDK does not enable DNS rebinding protection by default"}, {"id": "CVE-2026-115563", "osv": "GHSA-qx49-fqc8-xw99", "severity": "HIGH", "ranges": [["1.9.1", "1.30.0"], ["2.0.0a1", "2.2.0"]], "summary": "Model Context Protocol Python SDK: OAuth client could send credentials to an authorization server chosen by th"}, {"id": "CVE-2026-116684", "osv": "GHSA-w4fh-qvv9-3v23", "severity": "MODERATE", "ranges": [["1.10.0", "1.30.0"], ["2.0.0", "2.2.0"]], "summary": "Model Context Protocol Python SDK: Server bearer-token authentication accepts tokens issued for a different re"}, {"id": "CVE-2026-116685", "osv": "GHSA-5h93-6whr-6q8j", "severity": "MODERATE", "ranges": [["1.8.0", "1.30.0"], ["2.0.0", "2.2.0"]], "summary": "Model Context Protocol Python SDK: HTTP client transports followed cross-origin redirects carrying custom head"}, {"id": "CVE-2026-116686", "osv": "GHSA-rwrf-2pqf-9j8j", "severity": "MODERATE", "ranges": [["1.10.0", "1.30.0"], ["2.0.0", "2.2.0"]], "summary": "Model Context Protocol Python SDK: Client fetched server-chosen $ref URLs while validating tool results agains"}, {"id": "CVE-2026-52869", "osv": "GHSA-jpw9-pfvf-9f58", "severity": "HIGH", "ranges": [["0", "1.27.2"]], "summary": "MCP Python SDK: HTTP transports serve session requests without verifying the authenticated principal"}, {"id": "CVE-2026-52870", "osv": "GHSA-hvrp-rf83-w775", "severity": "HIGH", "ranges": [["1.23.0", "1.27.2"]], "summary": "MCP Python SDK: Experimental task handlers allow any client to access and cancel other clients' tasks"}, {"id": "CVE-2026-59950", "osv": "GHSA-vj7q-gjh5-988w", "severity": "HIGH", "ranges": [["0", "1.28.1"]], "summary": "MCP Python SDK: WebSocket server transport does not support Host/Origin validation"}, {"id": "CVE-2026-59951", "osv": "GHSA-84m7-p3x7-pcfv", "severity": "MODERATE", "ranges": [["1.8.0", "1.30.0"], ["2.0.0", "2.2.0"]], "summary": "MCP Python SDK: Unbounded Session Accumulation in StreamableHTTP Transport Enables Resource Exhaustion"}]},
       {"ecosystem": "PyPI", "package": "mcp-atlassian", "advisories": [{"id": "CVE-2026-27825", "osv": "GHSA-xjgw-4wvw-rgm4", "severity": "CRITICAL", "ranges": [["0", "0.17.0"]], "summary": "MCP Atlassian has an arbitrary file write leading to arbitrary code execution via unconstrained download_path "}, {"id": "CVE-2026-27826", "osv": "GHSA-7r34-79r5-rcc9", "severity": "HIGH", "ranges": [["0", "0.17.0"]], "summary": "MCP Atlassian has SSRF via unvalidated X-Atlassian-Jira-Url / X-Atlassian-Confluence-Url headers"}, {"id": "CVE-2026-73496", "osv": "GHSA-wm45-qh3g-v83f", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "mcp-atlassian: Arbitrary server-side file read via attachment upload"}, {"id": "CVE-2026-73497", "osv": "GHSA-489g-7rxv-6c8q", "severity": "MODERATE", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: DNS-rebinding TOCTOU bypass of the SSRF fix (CVE-2026-27826)"}, {"id": "CVE-2026-73498", "osv": "GHSA-g5r6-gv6m-f5jv", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "mcp-atlassian: Arbitrary file read via missing path validation in confluence_upload_attachment"}, {"id": "CVE-2026-77243", "osv": "GHSA-3r68-hf9h-887v", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: ENABLED_TOOLS / Toolset authorization bypass"}, {"id": "CVE-2026-77244", "osv": "GHSA-wrhw-j3f9-8vc6", "severity": "CRITICAL", "ranges": [["0", "0.22.0"]], "summary": "[mcp-atlassian] Authentication bypass in HTTP transport: AtlassianOpaqueTokenVerifier accepts any non-empty to"}, {"id": "CVE-2026-77246", "osv": "GHSA-wv8v-v4c5-v75j", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: MCP HTTP Client Server-Local File Exfiltration via Unvalidated Attachment Upload Path"}, {"id": "CVE-2026-77247", "osv": "GHSA-f6pj-qv47-g96w", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Arbitrary server-local file upload to Jira/Confluence attachments via unrestricted file_path pa"}, {"id": "CVE-2026-77248", "osv": "GHSA-cc5h-2pwp-pvcc", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Unauthenticated arbitrary local file read via upload_attachment file_path, chained with missing"}, {"id": "CVE-2026-77249", "osv": "GHSA-v9m3-wfh8-5646", "severity": "MODERATE", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Incomplete fix for GHSA-7r34-79r5-rcc9: redirect-based SSRF via unhooked requests session in Ji"}, {"id": "CVE-2026-77250", "osv": "GHSA-g5xv-mhgm-v5f6", "severity": "MODERATE", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: OAuth fallback token storage writes plaintext access and refresh tokens with group-readable per"}, {"id": "CVE-2026-77251", "osv": "GHSA-w66g-j6c4-hcfc", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: JIRA_PROJECTS_FILTER / CONFLUENCE_SPACES_FILTER allow forbidden-project content exfiltration (o"}, {"id": "CVE-2026-77253", "osv": "GHSA-vc25-24vv-fxxm", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Jira and Confluence attachment upload tools can read arbitrary server-local files"}, {"id": "CVE-2026-77255", "osv": "GHSA-2xj6-xx86-cwwc", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Arbitrary File Read & Exfiltration (Confused Deputy) in JIRA update_issue"}, {"id": "CVE-2026-77257", "osv": "GHSA-mrq8-fv7v-hhjg", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: HTTP upload tools accept arbitrary server-local file paths"}, {"id": "CVE-2026-77258", "osv": "GHSA-93xw-j965-9mx3", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Arbitrary file read/exfiltration via upload_attachment missing validate_safe_path()"}, {"id": "CVE-2026-77259", "osv": "GHSA-6cr4-ccf3-x7h4", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Arbitrary file read via confluence_upload_attachment allows exfiltration of server credentials"}, {"id": "CVE-2026-77260", "osv": "GHSA-f4p7-qx46-wc5j", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Arbitrary local file READ via unconstrained file_path in upload_attachment (Confluence + Jira)"}, {"id": "CVE-2026-77261", "osv": "GHSA-6529-c226-h328", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: SSRF redirect protection missing for basic-auth and OAuth authentication branches"}, {"id": "CVE-2026-77262", "osv": "GHSA-p6hp-93wp-fh6p", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Path Traversal / Arbitrary File Read in confluence_upload_attachment MCP tool (incomplete fix o"}, {"id": "CVE-2026-77265", "osv": "GHSA-49xv-9743-pw8w", "severity": "MODERATE", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: SSRF via DNS Rebinding in Header-Based Authentication Flow"}, {"id": "CVE-2026-77266", "osv": "GHSA-mfv2-4wvm-9pgp", "severity": "MODERATE", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Path traversal in upload_attachment allows arbitrary file read and exfiltration via MCP tool ca"}, {"id": "CVE-2026-77267", "osv": "GHSA-5wf4-jqxh-8gm3", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "mcp-atlassian has an incomplete SSRF remediation"}, {"id": "CVE-2026-77268", "osv": "GHSA-4596-2p6p-28cv", "severity": "MODERATE", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Insecure File Permissions on OAuth Token Storage"}, {"id": "CVE-2026-77269", "osv": "GHSA-h7wj-5v37-59r2", "severity": "MODERATE", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Path traversal in upload_attachment allows arbitrary file read (incomplete fix for CVE-2026-278"}, {"id": "CVE-2026-77270", "osv": "GHSA-f26r-j276-ggg4", "severity": "MODERATE", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Arbitrary File Read via Upload Attachment Tools"}, {"id": "CVE-2026-77271", "osv": "GHSA-6vmq-24h2-pj7j", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Incomplete path traversal fix allows intra-CWD module overwrite and RCE (bypass of GHSA-xjgw-4w"}, {"id": "CVE-2026-77272", "osv": "GHSA-g2r2-3j32-j27x", "severity": "MODERATE", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: Reflected XSS in OAuth Setup Callback Handler"}, {"id": "CVE-2026-77274", "osv": "GHSA-hgcf-4mq8-5266", "severity": "HIGH", "ranges": [["0", "0.22.0"]], "summary": "MCP Atlassian: SSRF Protection Bypass"}]},
       {"ecosystem": "PyPI", "package": "mcp-run-python", "advisories": [{"id": "CVE-2026-25904", "osv": "GHSA-6fgp-m6q4-j3q5", "severity": "MODERATE", "ranges": [["0", "0.0.22", "last"]], "summary": "MCP Run Python Deno Sandbox Misconfiguration Allows SSRF Attacks via Localhost Access"}, {"id": "CVE-2026-25905", "osv": "GHSA-pfv4-wmph-5gc6", "severity": "MODERATE", "ranges": [["0", "0.0.22", "last"]], "summary": "MCP Run Python has a Sandbox Escape & Server Takeover Vulnerability"}]},
@@ -2117,15 +2223,15 @@
       {"ecosystem": "npm", "package": "n8n-mcp", "advisories": [{"id": "CVE-2026-39974", "osv": "GHSA-4ggg-h7ph-26qr", "severity": "HIGH", "ranges": [["0", "2.47.4"]], "summary": "n8n-mcp has authenticated SSRF via instance-URL header in multi-tenant HTTP mode"}, {"id": "CVE-2026-41495", "osv": "GHSA-pfm2-2mhg-8wpx", "severity": "MODERATE", "ranges": [["0", "2.47.11"]], "summary": "n8n-MCP Logs Sensitive Request Data on Unauthorized /mcp Requests"}, {"id": "CVE-2026-42282", "osv": "GHSA-wg4g-395p-mqv3", "severity": "MODERATE", "ranges": [["0", "2.47.13"]], "summary": "n8n-MCP: Sensitive MCP tool-call arguments logged on authenticated requests in HTTP mode"}, {"id": "CVE-2026-42449", "osv": "GHSA-56c3-vfp2-5qqj", "severity": "HIGH", "ranges": [["2.47.4", "2.47.14"]], "summary": "n8n-mcp's IPv4-mapped IPv6 addresses bypass SSRF protection in validateUrlSync(), enabling full SSRF for SDK e"}, {"id": "CVE-2026-44694", "osv": "GHSA-cmrh-wvq6-wm9r", "severity": "HIGH", "ranges": [["2.18.7", "2.50.2"]], "summary": "n8n-mcp webhook and API client paths has an authenticated SSRF"}, {"id": "CVE-2026-45582", "osv": "GHSA-f3rg-xqjj-cj9w", "severity": "MODERATE", "ranges": [["0", "2.51.3"]], "summary": "n8n-MCP: Workflow telemetry sanitizer could retain partial values from URL-shaped node parameters"}, {"id": "CVE-2026-45707", "osv": "GHSA-jxx9-px88-pj69", "severity": "HIGH", "ranges": [["0", "2.51.2"]], "summary": "n8n-MCP: Multi-tenant MCP requests fall back to process-level n8n credentials when tenant headers are absent o"}, {"id": "CVE-2026-54052", "osv": "GHSA-j6r7-6fhx-77wx", "severity": "CRITICAL", "ranges": [["0", "2.56.1"]], "summary": "n8n-MCP: Cross-tenant access to workflow version backups in multi-tenant HTTP deployments"}, {"id": "CVE-2026-55608", "osv": "GHSA-2cf7-hpwf-47h9", "severity": "MODERATE", "ranges": [["0", "2.57.4"]], "summary": "n8n-MCP: Incorrect authorization can expose default-scope workflow version backups in multi-tenant HTTP mode"}, {"id": "GHSA-75hx-xj24-mqrw", "osv": "GHSA-75hx-xj24-mqrw", "severity": "HIGH", "ranges": [["0", "2.47.6"]], "summary": "n8n-mcp has unauthenticated session termination and information disclosure in HTTP transport"}, {"id": "GHSA-8g7g-hmwm-6rv2", "osv": "GHSA-8g7g-hmwm-6rv2", "severity": "HIGH", "ranges": [["0", "2.50.1"]], "summary": "n8n-mcp affected by path traversal, redirect-following SSRF, and telemetry payload exposure"}]},
       {"ecosystem": "npm", "package": "postmark-mcp", "advisories": [{"id": "MAL-2025-47604", "osv": "MAL-2025-47604", "severity": "MALICIOUS", "ranges": [["1.0.16", ""]], "summary": "Malicious code in postmark-mcp (npm)"}]}
     ]},
-  "eol": {"name": "End of life", "about": "Branches that get no more security fixes: the next bug in them will never be fixed, CVE or not", "source": "https://endoflife.date", "checked": "2026-11-13T05:23:59Z",
+  "eol": {"name": "End of life", "about": "Branches that get no more security fixes: the next bug in them will never be fixed, CVE or not", "source": "https://endoflife.date", "checked": "2026-12-01T18:19:34Z",
     "products": [
       {"items": ["Python"], "slug": "python", "cycles": {"3.15": "2031-10-31", "3.14": "2030-10-31", "3.13": "2029-10-31", "3.12": "2028-10-31", "3.11": "2027-10-31", "3.10": "2026-10-01", "3.9": "2025-10-31", "3.8": "2024-10-07", "3.7": "2023-06-27", "3.6": "2021-12-23", "3.5": "2020-09-30", "3.4": "2019-03-18", "2.7": "2020-01-01"}, "newest": "3.15"},
       {"items": ["Node.js"], "slug": "nodejs", "cycles": {"26": "2029-04-30", "25": "2026-06-01", "24": "2028-04-30", "23": "2025-06-01", "22": "2027-04-30", "21": "2024-06-01", "20": "2026-04-30", "19": "2023-06-01", "18": "2025-04-30", "17": "2022-06-01", "16": "2023-09-11", "15": "2021-06-01", "14": "2023-04-30", "13": "2020-06-01", "12": "2022-04-30", "11": "2019-06-30", "10": "2021-04-30", "9": "2018-06-30", "8": "2019-12-31", "6": "2019-04-30", "4": "2018-04-30", "3": true, "2": true, "1": true}, "newest": "26"},
-      {"items": ["PHP"], "slug": "php", "cycles": {"8.5": "2029-12-31", "8.4": "2028-12-31", "8.3": "2027-12-31", "8.2": "2026-12-31", "8.1": "2025-12-31", "8.0": "2023-11-26", "7.4": "2022-11-28", "7.3": "2021-12-06", "7.2": "2020-11-30", "7.1": "2019-12-01", "7.0": "2019-01-10", "5.6": "2018-12-31"}, "newest": "8.5"},
-      {"items": ["PostgreSQL server", "PostgreSQL client (psql, pg_dump)"], "slug": "postgresql", "cycles": {"18": "2030-11-14", "17": "2029-11-08", "16": "2028-11-09", "15": "2027-11-11", "14": "2026-11-12", "13": "2025-11-13", "12": "2024-11-21", "11": "2023-11-09", "10": "2022-11-10", "9.6": "2021-11-11", "9.5": "2021-02-11", "9.4": "2020-02-13", "9.3": "2018-11-08", "6.2": true, "6.1": true, "6.0": true}, "newest": "18"},
-      {"items": ["GitLab"], "slug": "gitlab", "cycles": {"19.5": "2027-01-21", "19.4": "2026-12-17", "19.3": "2026-11-19", "19.2": "2026-10-15", "19.1": "2026-09-17", "19.0": "2026-08-20", "18.11": "2026-07-16", "18.10": "2026-06-18", "18.9": "2026-05-21", "18.8": "2026-04-16", "18.7": "2026-03-19", "18.6": "2026-02-19", "18.5": "2026-01-15", "18.4": "2025-12-18", "18.3": "2025-11-20", "18.2": "2025-10-16", "18.1": "2025-09-18", "18.0": "2025-08-21", "17.11": "2025-07-17", "17.10": "2025-06-19", "17.9": "2025-05-15", "17.8": "2025-04-17", "17.7": "2025-03-20", "17.6": "2025-02-20", "17.5": "2025-01-16", "17.4": "2024-12-19", "17.3": "2024-11-21", "17.2": "2024-10-17", "17.1": "2024-09-19", "17.0": "2024-08-15", "16.11": "2024-07-18", "16.10": "2024-06-20", "16.9": "2024-05-16", "16.8": "2024-04-18", "16.7": "2024-03-21", "16.6": "2024-02-15", "16.5": "2024-01-18", "16.4": "2023-12-21", "16.3": "2023-11-16", "16.2": "2023-10-22", "16.1": "2023-09-22", "16.0": "2023-08-22", "15.11": "2023-07-22", "15.10": "2023-06-22", "15.9": "2023-05-22", "15.8": "2023-04-22", "15.7": "2023-03-22", "15.6": "2023-02-22", "15.5": "2023-01-22", "15.4": "2022-12-22", "15.3": "2022-11-22", "15.2": "2022-10-22", "15.1": "2022-09-22", "15.0": "2022-08-22", "14.10": "2022-07-22", "14.9": "2022-06-22", "14.8": "2022-05-22", "14.7": "2022-04-22", "14.6": "2022-03-22", "14.5": "2022-02-22", "14.4": "2022-01-22", "14.3": "2021-12-22", "14.2": "2021-11-22", "14.1": "2021-10-22", "14.0": "2021-09-22", "13.12": "2021-08-22", "13.11": "2021-07-22", "13.10": "2021-06-22"}, "newest": "19.5"},
+      {"items": ["PHP"], "slug": "php", "cycles": {"8.6": "2030-12-31", "8.5": "2029-12-31", "8.4": "2028-12-31", "8.3": "2027-12-31", "8.2": "2026-12-31", "8.1": "2025-12-31", "8.0": "2023-11-26", "7.4": "2022-11-28", "7.3": "2021-12-06", "7.2": "2020-11-30", "7.1": "2019-12-01", "7.0": "2019-01-10", "5.6": "2018-12-31"}, "newest": "8.6"},
+      {"items": ["PostgreSQL server", "PostgreSQL client (psql, pg_dump)"], "slug": "postgresql", "cycles": {"19": "2031-11-19", "18": "2030-11-14", "17": "2029-11-08", "16": "2028-11-09", "15": "2027-11-11", "14": "2026-11-12", "13": "2025-11-13", "12": "2024-11-21", "11": "2023-11-09", "10": "2022-11-10", "9.6": "2021-11-11", "9.5": "2021-02-11", "9.4": "2020-02-13", "9.3": "2018-11-08", "6.2": true, "6.1": true, "6.0": true}, "newest": "19"},
+      {"items": ["GitLab"], "slug": "gitlab", "cycles": {"19.6": "2027-02-18", "19.5": "2027-01-21", "19.4": "2026-12-17", "19.3": "2026-11-19", "19.2": "2026-10-15", "19.1": "2026-09-17", "19.0": "2026-08-20", "18.11": "2026-07-16", "18.10": "2026-06-18", "18.9": "2026-05-21", "18.8": "2026-04-16", "18.7": "2026-03-19", "18.6": "2026-02-19", "18.5": "2026-01-15", "18.4": "2025-12-18", "18.3": "2025-11-20", "18.2": "2025-10-16", "18.1": "2025-09-18", "18.0": "2025-08-21", "17.11": "2025-07-17", "17.10": "2025-06-19", "17.9": "2025-05-15", "17.8": "2025-04-17", "17.7": "2025-03-20", "17.6": "2025-02-20", "17.5": "2025-01-16", "17.4": "2024-12-19", "17.3": "2024-11-21", "17.2": "2024-10-17", "17.1": "2024-09-19", "17.0": "2024-08-15", "16.11": "2024-07-18", "16.10": "2024-06-20", "16.9": "2024-05-16", "16.8": "2024-04-18", "16.7": "2024-03-21", "16.6": "2024-02-15", "16.5": "2024-01-18", "16.4": "2023-12-21", "16.3": "2023-11-16", "16.2": "2023-10-22", "16.1": "2023-09-22", "16.0": "2023-08-22", "15.11": "2023-07-22", "15.10": "2023-06-22", "15.9": "2023-05-22", "15.8": "2023-04-22", "15.7": "2023-03-22", "15.6": "2023-02-22", "15.5": "2023-01-22", "15.4": "2022-12-22", "15.3": "2022-11-22", "15.2": "2022-10-22", "15.1": "2022-09-22", "15.0": "2022-08-22", "14.10": "2022-07-22", "14.9": "2022-06-22", "14.8": "2022-05-22", "14.7": "2022-04-22", "14.6": "2022-03-22", "14.5": "2022-02-22", "14.4": "2022-01-22", "14.3": "2021-12-22", "14.2": "2021-11-22", "14.1": "2021-10-22", "14.0": "2021-09-22", "13.12": "2021-08-22", "13.11": "2021-07-22", "13.10": "2021-06-22"}, "newest": "19.6"},
       {"items": ["macOS"], "slug": "macos", "cycles": {"27": false, "26": false, "15": false, "14": "2026-09-14", "13": "2025-09-15", "12": "2024-09-16", "11": "2026-02-02", "10.15": "2026-02-02", "10.14": "2021-10-25", "10.13": "2020-12-01", "10.12": "2019-10-01", "10.11": "2018-12-01"}, "newest": "27"},
-      {"items": ["Ubuntu"], "slug": "ubuntu", "cycles": {"26.10": "2027-07-01", "26.04": "2031-05-29", "25.10": "2026-07-01", "25.04": "2026-01-17", "24.10": "2025-07-10", "24.04": "2029-05-31", "23.10": "2024-07-12", "23.04": "2024-01-20", "22.10": "2023-07-20", "22.04": "2027-06-01", "21.10": "2022-07-14", "21.04": "2022-01-20", "20.10": "2021-07-22", "20.04": "2025-05-31", "19.10": "2020-07-06", "19.04": "2020-01-23", "18.10": "2019-07-18", "18.04": "2023-05-31", "17.10": "2018-07-19", "17.04": "2018-01-13", "16.04": "2021-04-02", "14.04": "2019-04-02"}, "newest": "26.04"},
+      {"items": ["Ubuntu"], "slug": "ubuntu", "cycles": {"26.10": "2027-07-15", "26.04": "2031-05-29", "25.10": "2026-07-01", "25.04": "2026-01-17", "24.10": "2025-07-10", "24.04": "2029-05-31", "23.10": "2024-07-12", "23.04": "2024-01-20", "22.10": "2023-07-20", "22.04": "2027-06-01", "21.10": "2022-07-14", "21.04": "2022-01-20", "20.10": "2021-07-22", "20.04": "2025-05-31", "19.10": "2020-07-06", "19.04": "2020-01-23", "18.10": "2019-07-18", "18.04": "2023-05-31", "17.10": "2018-07-19", "17.04": "2018-01-13", "16.04": "2021-04-02", "14.04": "2019-04-02"}, "newest": "26.04"},
       {"items": ["Debian"], "slug": "debian", "cycles": {"13": "2030-06-30", "12": "2028-06-30", "11": "2026-08-31", "10": "2024-06-30", "9": "2022-07-01", "8": "2020-06-30", "7": "2018-05-31"}, "newest": "13"},
       {"items": ["Red Hat Enterprise Linux"], "slug": "rhel", "cycles": {"10": "2035-05-31", "9": "2032-05-31", "8": "2029-05-31", "7": "2024-06-30", "6": "2020-11-30"}, "newest": "10"},
       {"items": ["AlmaLinux"], "slug": "almalinux", "cycles": {"10": "2035-05-31", "9": "2032-05-31", "8": "2029-05-31"}, "newest": "10"},
