@@ -17,6 +17,7 @@
   <url><loc>https://amiaffected.now/advisories/bind/</loc></url>
   <url><loc>https://amiaffected.now/advisories/gitlab/</loc></url>
   <url><loc>https://amiaffected.now/advisories/wordpress/</loc></url>
+  <url><loc>https://amiaffected.now/advisories/drupal/</loc></url>
   <url><loc>https://amiaffected.now/advisories/nextcloud-collabora-code/</loc></url>
   <url><loc>https://amiaffected.now/advisories/google-chrome-chromium/</loc></url>
   <url><loc>https://amiaffected.now/advisories/microsoft-edge/</loc></url>
@@ -52,6 +53,8 @@
   <url><loc>https://amiaffected.now/advisories/log4shell-log4j/</loc></url>
   <url><loc>https://amiaffected.now/advisories/spring4shell-spring-framework/</loc></url>
   <url><loc>https://amiaffected.now/advisories/apache-roller/</loc></url>
+  <url><loc>https://amiaffected.now/advisories/pgjdbc-postgresql-jdbc-driver/</loc></url>
+  <url><loc>https://amiaffected.now/advisories/monai-label/</loc></url>
   <url><loc>https://amiaffected.now/advisories/python-jose/</loc></url>
   <url><loc>https://amiaffected.now/advisories/gpustack/</loc></url>
   <url><loc>https://amiaffected.now/advisories/fastify-http-proxy/</loc></url>
