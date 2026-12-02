@@ -1232,6 +1232,46 @@ def test_freshness_and_osv_pages():
         si.FOUND_DIST_INFO.clear(); si.FOUND_DIST_INFO.update(keep)
 
 
+def test_cve_answer():
+    import secinspect as si
+    php = next(a for a in ADVISORIES["versions"] if a["name"] == "PHP")
+    cve = php["cves"][0]
+    assert si.cve_checks(cve)[0]["versions"] == {"PHP"} and si.cve_checks(cve[:-1]) == ({}, set())  # a shorter id is another id
+    ask = lambda rows, c=cve: (lambda lines, code: (code, "\n".join(lines)))(*si.cve_answer(rows, c))
+    code, out = ask([("PHP", "/usr/bin/php", "8.2.1", "AFFECTED", "update"), ("Node.js", "/usr/bin/node", "18", "AFFECTED", "")])
+    assert code == 1 and f"{cve}: AFFECTED" in out and "Node.js" not in out and "every CVE in its group" in out, out
+    code, out = ask([("PHP", "/usr/bin/php", "8.4.99", "OK", "")])
+    assert code == 0 and "NOT AFFECTED: what was found has the fix" in out, out
+    code, out = ask([("PHP", "-", "-", "NOT FOUND", "")])
+    assert code == 0 and "NOT AFFECTED: not found on this machine: PHP" in out, out
+    code, out = ask([("PHP", "/usr/bin/php", "?", "UNKNOWN", "couldn't read version")])
+    assert code == 3 and "CAN'T SAY" in out, out
+    # an id this copy has no check for is never "not affected"
+    code, out = ask([("PHP", "/usr/bin/php", "8.2.1", "AFFECTED", "")], "CVE-1999-0001")
+    assert code == 3 and "NOT COVERED" in out and "not a \"not affected\"" in out and "https://cve.now/CVE-1999-0001" in out and "PHP" not in out, out
+    # a pending vendor fix that closes it is AFFECTED whatever its severity; with notices read and nothing pending, the answer says so
+    kept = dict(si.VENDOR_CVES)  # earlier tests leave their own vendors here
+    si.VENDOR_CVES.clear()
+    si.VENDOR_CVES["Ubuntu: zlib"] = {"CVE-1999-0001"}
+    try:
+        code, out = ask([("Ubuntu: zlib", "zlib1g (apt)", "1.2", "REVIEW", "update to 1.3+ (USN-1; low severity)")], "CVE-1999-0001")
+        assert code == 1 and "CVE-1999-0001: AFFECTED" in out, out
+        code, out = ask([], "CVE-1999-0002")
+        assert code == 3 and "no pending vendor fix names it (Ubuntu security notices)" in out, out
+        code, out = ask([("Ubuntu security notices", "-", "-", "UNKNOWN", "couldn't download")], "CVE-1999-0002")
+        assert code == 3 and "no pending vendor fix" not in out, out
+    finally:
+        si.VENDOR_CVES.clear(); si.VENDOR_CVES.update(kept)
+    # an MCP server package from the feed, by CVE: only that package's row
+    pk = next(p for p in si.AGENT_FEED["packages"] if p["package"] == "mcp-remote")
+    rows = [(si.AGENT_FEED["name"], "/h/.mcp.json", "remote: mcp-remote 0.1.15", "AFFECTED", "1 known"), (si.AGENT_FEED["name"], "/h/.mcp.json", "x: fastmcp 1.0", "AFFECTED", "")]
+    code, out = ask(rows, pk["advisories"][0]["id"])
+    assert code == 1 and "mcp-remote 0.1.15" in out and "fastmcp" not in out, out
+    # end to end: the quick path answers without walking the disk
+    r = subprocess.run([sys.executable, si.__file__, "--no-update-check", "--cve", "cve-1999-0001"], capture_output=True, text=True)
+    assert r.returncode == 3 and "CVE-1999-0001: NOT COVERED" in r.stdout and "Scanning" not in r.stderr, r.stdout + r.stderr
+
+
 def test_watch_unchecked():
     """A finding the run couldn't judge is never called fixed: it is held, said once, and settled by a run that could check."""
     import secinspect as si
@@ -1621,6 +1661,7 @@ if __name__ == "__main__":
     test_shown()
     test_mark_new()
     test_watch_unchecked()
+    test_cve_answer()
     test_freshness_and_osv_pages()
     test_secret_rows()
     test_setup_changes()

@@ -85,6 +85,22 @@ version-feed technologies, so they aren't tracked this way — refresh them from
 With `--docker`, every local image is streamed through `docker save` and the same file checks run
 on each layer (LiteLLM, malware files, lockfiles, CA bundles), without starting a container.
 
+## One advisory
+
+To ask about a single advisory, pass its id (a CVE, or a GHSA or MAL id from the MCP list):
+
+```
+curl -fsSL https://amiaffected.now/run | sh -s -- --cve CVE-2026-109618
+```
+
+It gives one of three answers, with the rows behind it. AFFECTED (exit code 1). NOT AFFECTED (0): the software was
+found with the fix, or isn't on the machine. NOT COVERED or CAN'T SAY (3): this copy has no check for that id, or
+couldn't read a version. An id it has no check for is never reported as "not affected". When only installed
+programs need checking it answers in seconds, without walking the disk. One thing to know: a check covers a group of
+CVEs fixed in the same releases and judges the installed version against the whole group, so AFFECTED means the
+version is missing a fix from that group; the update it names closes all of them. On a Linux server a pending
+vendor fix that names the CVE also counts, whatever its severity.
+
 ## GitHub Action
 
 Check every push for backdoored or vulnerable pinned packages (Python and npm lockfiles), archived or

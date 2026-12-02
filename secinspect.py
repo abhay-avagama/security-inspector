@@ -8,6 +8,7 @@ Usage: python3 secinspect.py [dirs ...] [--docker] [--html report.html] [--no-up
        python3 secinspect.py --files-only DIR  only the files in DIR (lockfiles, MCP configs, skills, .env); for CI
        python3 secinspect.py --watch STATE [--notify URL] [--mail ADDRESS]  for cron: report only what changed
        python3 secinspect.py --files-only DIR --new-since BASE.json  mark what a change adds (BASE.json: --json from the base)
+       python3 secinspect.py --cve CVE-2026-109618   answer for one advisory: affected, not affected, or not covered by this copy
        python3 secinspect.py --baseline FILE         also report skills, MCP servers and hooks that are new or changed since the last run
        python3 secinspect.py --fix        offer each vendor update, apply only what you approve, log every step
        python3 secinspect.py --verify-log check the --fix audit log hasn't been edited
@@ -487,6 +488,44 @@ def mark_new(rows, root, base_file):
     base = json.load(open(base_file))
     had = {key(f["item"], f["where"], f["found"], f["status"], base.get("root") or "\0") for f in base["findings"]}
     return [(*r[:4], "NEW: " + r[4]) if r[3] in ("AFFECTED", "REVIEW") and key(*r[:4], root) not in had else r for r in rows]
+
+
+def cve_checks(cve):
+    """Where this copy's advisory data names the id: {section: check names}, and the feed's packages that have it."""
+    named = lambda x: bool(re.search(re.escape(cve) + r"(?!\d)", json.dumps(x), re.I))
+    by_section = {k: {e["name"] for e in (sec if isinstance(sec, list) else [sec]) if isinstance(e, dict) and e.get("name") and named(e)}
+                  for k, sec in ADVISORIES.items() if k != "agent_feed"}
+    return ({k: v for k, v in by_section.items() if v},
+            {p["package"] for p in AGENT_FEED["packages"] if any(named(a["id"]) or named(a["osv"]) for a in p["advisories"])})
+
+
+def cve_answer(rows, cve):
+    """--cve ID: (lines to print, exit code) for one advisory. 0 not affected, 1 affected, 3 can't say. An id this copy has
+    no check for is "not covered", never "not affected"."""
+    named = lambda x: bool(re.search(re.escape(cve) + r"(?!\d)", x if isinstance(x, str) else json.dumps(x), re.I))
+    by_section, pkgs = cve_checks(cve)
+    checks = {n for names in by_section.values() for n in names}
+    vendor = {i for i, c in VENDOR_CVES.items() if any(named(x) for x in c)}  # a pending vendor fix closes it: affected whatever its severity
+    mine = [r for r in rows if r[0] in checks | vendor or named(" ".join(map(str, r)))
+            or r[0].startswith("AI agent:") and pkgs & set(str(r[2]).replace(":", " ").split())]
+    notices = sorted({r[0] for r in rows if r[0].endswith("security notices")} or {i.split(":")[0] + " security notices" for i in VENDOR_CVES})
+    if not (checks or pkgs or mine):
+        return [f"{cve}: NOT COVERED by this copy ({release_of(os.path.join(HERE, 'advisories.json')).get('released', 'unstamped')[:10]}). "
+                "It has no check for this advisory, so this is not a \"not affected\".",
+                *([f"On this machine no pending vendor fix names it ({', '.join(notices)}): it is fixed here, the package isn't installed, or the vendor has no notice for it."] if notices and not any(r[0] in notices and r[3] == "UNKNOWN" for r in rows) else []),
+                f"Look it up: https://cve.now/{cve.upper()}"], 3
+    widths = [max(len(str(r[i])) for r in mine) for i in range(4)] if mine else []
+    lines = ["  ".join(str(c).ljust(w) for c, w in zip(r, widths)) + " " + r[4] for r in mine]
+    group = sorted(checks | pkgs | vendor)
+    if any(r[3] == "AFFECTED" or r[0] in vendor for r in mine):
+        verdict, code = "AFFECTED", 1
+    elif any(r[3] in ("REVIEW", "UNKNOWN") for r in mine):
+        verdict, code = "CAN'T SAY: the rows above need a look", 3
+    else:
+        verdict, code = ("NOT AFFECTED: " + ("what was found has the fix" if any(r[3] == "OK" for r in mine) else f"not found on this machine: {', '.join(group)}")), 0
+    # ponytail: a check judges its whole group of CVEs by version, so AFFECTED means "missing a fix from this group", not proof for this one id
+    return lines + ["", f"{cve}: {verdict}", f"Covered by the check for {', '.join(group)}, which judges the installed version against every CVE in its group; "
+                    "the fix it names closes all of them."], code
 
 
 def inventory_table(inv):
@@ -1145,6 +1184,7 @@ VENDOR_OVAL = {
 }
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 VENDOR_FIXES = {}  # row item -> {binary package: first fixed version}, for --fix
+VENDOR_CVES = {}  # row item -> the CVEs its pending vendor fixes close, for --cve
 
 
 def cache_dir():
@@ -1330,7 +1370,8 @@ def vendor_rows(label, pm, notices, inst, kev, lt):
     for title, sev, cves, fixed in notices:
         for b, f in fixed.items():
             if b in inst and lt(inst[b][0], f):
-                g = by_src.setdefault(inst[b][1], {"bins": {}, "ids": set(), "sev": 4, "kev": set()})
+                g = by_src.setdefault(inst[b][1], {"bins": {}, "ids": set(), "sev": 4, "kev": set(), "cves": set()})
+                g["cves"] |= set(cves)
                 g["bins"][b] = f if b not in g["bins"] or lt(g["bins"][b], f) else g["bins"][b]
                 g["ids"].add(re.split(r"\s*(?:--|:)\s|\s", title)[0])  # USN-1-1 -- x, RHSA-2024:1: x, CVE-2024-1 glibc
                 g["sev"] = min(g["sev"], SEVERITY.get(sev.strip().lower(), 4))
@@ -1339,6 +1380,7 @@ def vendor_rows(label, pm, notices, inst, kev, lt):
     for src, g in sorted(by_src.items(), key=lambda s: (not s[1]["kev"], s[1]["sev"], s[0])):
         item = f"{label}: {src}"
         VENDOR_FIXES[item] = g["bins"]
+        VENDOR_CVES[item] = g["cves"]
         b0, ids = sorted(g["bins"])[0], sorted(g["ids"])
         note = f"update to {re.sub(r'^0:', '', g['bins'][b0])}+ ({', '.join(ids[:3])}{f' and {len(ids) - 3} more' if len(ids) > 3 else ''}"
         note += f"; exploited: {', '.join(sorted(g['kev']))} in CISA KEV)" if g["kev"] else (f"; {SEVERITY_WORD[g['sev']]} severity)" if g["sev"] < 4 else "; severity not rated)")
@@ -3114,6 +3156,8 @@ def main(argv):
                          "machine's programs; for CI, where the runner's own Chrome or Node aren't yours to fix")
     ap.add_argument("--baseline", "--skills-baseline", dest="skills_baseline", metavar="FILE",
                     help="remember every installed skill, MCP server and hook in FILE and report what is new or changed since the last run")
+    ap.add_argument("--cve", metavar="ID", help="answer for one advisory (a CVE, GHSA or MAL id): affected, not affected, or not "
+                                               "covered by this copy; exit code 1, 0 or 3")
     ap.add_argument("--new-since", metavar="BASE_JSON",
                     help="mark findings that the --json file from an earlier scan (say, of the branch a pull request merges "
                          "into) doesn't have, and exit 1 if any is new; for a pull request gate")
@@ -3146,6 +3190,8 @@ def main(argv):
         return 0 if ok else 1
     if args.fix and (args.watch or args.files_only):
         ap.error("--fix can't be combined with --watch or --files-only")
+    if args.cve and (args.watch or args.fix):
+        ap.error("--cve can't be combined with --watch or --fix")
     if args.fix and (problem := installed_copy_ok()):
         print(f"fix: {problem}", file=sys.stderr)
         AuditLog(log_path).write("fix_refused", reason=problem.splitlines()[0])
@@ -3157,14 +3203,24 @@ def main(argv):
                           *glob.glob("/var/lib/gems"), *glob.glob("/usr/share/rubygems-integration"),  # Debian's gems
                           *glob.glob("/var/www"), *glob.glob("/srv"),  # where server apps and their lockfiles live
                           *glob.glob("/usr/share/java"), *glob.glob("/var/lib/tomcat*"), *glob.glob("/opt/tomcat*")]  # Java libraries and webapps
-    if not args.watch:  # cron mails anything printed, so a quiet day must print nothing
+    by_section, pkgs = cve_checks(args.cve.strip()) if args.cve else ({}, set())
+    # --cve, the quick path: only the checks that name the id, and the vendor's notices; an id nothing names needs no walk of the disk
+    quick = bool(args.cve) and not pkgs and by_section.keys() <= {"versions", "distro"} and not (WINDOWS or args.files_only)
+    if not args.watch and not quick:  # cron mails anything printed, so a quiet day must print nothing
         print(f"Scanning {', '.join(roots)} for Python envs, lockfiles and CA bundles, give it a minute...", file=sys.stderr)
     if not (args.watch or args.no_update_check or os.environ.get("SECINSPECT_NO_UPDATE_CHECK")):
         for line in check_feed_updates(ADVISORIES["versions"] + ADVISORIES["distro"] + ADVISORIES["packages"]):
             print("update: " + line, file=sys.stderr)
     if not OPENSSL:
         print("openssl not found: CA bundles are judged by which roots they hold, not by a chain test", file=sys.stderr)
-    if args.files_only:  # the repo, not the runner: no binaries, caches, trust stores, keys or home configs (docker
+    if args.cve and by_section.keys() & {"versions", "distro"} and (WINDOWS or args.files_only):
+        print(f"{args.cve}: CAN'T SAY. The check that covers it ({', '.join(sorted(n for v in by_section.values() for n in v))}) looks at installed "
+              f"programs, which {'this tool does not do on Windows yet' if WINDOWS else '--files-only leaves out'}.")
+        return 3
+    if quick:
+        rows = [r for adv in ADVISORIES["versions"] if adv["name"] in by_section.get("versions", ()) for r in check_version(adv)]
+        rows += check_distro(offline=bool(args.no_update_check or os.environ.get("SECINSPECT_NO_UPDATE_CHECK")))
+    elif args.files_only:  # the repo, not the runner: no binaries, caches, trust stores, keys or home configs (docker
         # images are only listed by digest; --docker reads them)
         rows = scan_files(roots, all_projects=True) + check_docker(args.docker)
         rows += check_skills(home=os.path.join(roots[0], ".no-home"), extra=FOUND_SKILL_DIRS)
@@ -3190,6 +3246,10 @@ def main(argv):
         rows += check_skill_changes(skill_dirs(home=home, extra=FOUND_SKILL_DIRS), os.path.expanduser(args.skills_baseline),
                                     agent_inventory(rows, home))
     rows += release_age_rows()
+    if args.cve:
+        lines, code = cve_answer(rows, args.cve.strip().upper())
+        print("\n".join(lines) + "\n\n" + release_line())
+        return code
     if args.watch:  # cron mode: say only what changed
         # with --baseline: a new MCP server, hook or skill is reported once, when it appears, and never as "fixed" the run after
         changed = [r for r in rows if r[0] in CHANGE_ITEMS and r[3] == "REVIEW"]
