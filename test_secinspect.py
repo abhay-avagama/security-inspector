@@ -589,6 +589,60 @@ def test_shown():
     assert len(rows) == 10  # the caller's rows are untouched
 
 
+def test_secret_rows():
+    import base64
+    import secinspect as si
+    # every fake key is glued together here so this file never holds one (and nothing below is a real key)
+    stripe, aws, gh = "sk_" + "live_" + "a1B2" * 6, "AKIA" + "ABCDEFGH12345678", "ghp" + "_" + "x9" * 18
+    jwt = lambda role: ".".join(base64.urlsafe_b64encode(x).decode().rstrip("=") for x in
+                                (b'{"alg":"HS256","typ":"JWT"}', ('{"role":"%s","iss":"supabase"}' % role).encode(), b"signature-bytes-here"))
+    pem = "-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END " + "PRIVATE KEY-----\n"
+    with tempfile.TemporaryDirectory() as d:
+        d = os.path.realpath(d)
+        put = lambda rel, text: (os.makedirs(os.path.dirname(f"{d}/{rel}"), exist_ok=True), open(f"{d}/{rel}", "w").write(text))
+        put("app/.git/config", "")
+        put("app/settings.py", f"DEBUG = True\nSTRIPE = '{stripe}'\nOTHER = '{stripe}x'\nAWS = '{aws}'\n")
+        put("app/client/supabase.ts", f"const anon = '{jwt('anon')}'\nconst admin = '{jwt('service_role')}'\n")
+        put("app/deploy/key.pem", pem)
+        put("app/deploy/locked.pem", pem.replace("PRIVATE", "ENCRYPTED PRIVATE"))
+        put("app/docs/aws.md", "use AKIA" + "IOSFODNN7EXAMPLE as the key id\n")  # AWS's documented placeholder
+        put("app/.env", f"STRIPE={stripe}\n")  # where keys belong; the .env check covers agent folders
+        put("app/node_modules/x/index.js", f"k='{stripe}'")
+        put("app/vendor/lib.py", f"k='{stripe}'")
+        put("app/tests/test_pay.py", f"k='{stripe}'")  # test, docs and example folders: made-up keys, skipped
+        put(".cache/uv/pkg/.git/config", "")
+        put(".cache/uv/pkg/conf.py", f"k='{stripe}'")  # a package cache is other people's code
+        put("app/logo.png", f"{stripe}")
+        put("notes/todo.txt", f"token {gh}\n")  # not a project: no .git, no agent file
+        put("agentwork/CLAUDE.md", "")
+        put("agentwork/run.sh", f"export GH_TOKEN={gh}\n")
+        got = sorted((r[1][len(d) + 1:], r[2]) for r in si.scan_files([d]) if r[0] == "AI agent: secrets in reach")
+        assert got == [("agentwork/run.sh", "GitHub token, line 1"), ("app/client/supabase.ts", "Supabase service_role key, line 2"),
+                       ("app/deploy/key.pem", "private key, line 1"), ("app/settings.py", "AWS access key, line 4"),
+                       ("app/settings.py", "Stripe live key, line 2 and 1 more")], got
+        # a real repo is asked through git grep: tracked files only
+        if shutil.which("git"):
+            import subprocess
+            put("repo/.gitignore", "local.py\nvendor/\n")
+            put("repo/src/pay.py", f"KEY = '{stripe}'\n")
+            put("repo/new.py", f"TOKEN = '{gh}'\n")
+            put("repo/local.py", f"KEY = '{stripe}'\n")
+            put("repo/clean.py", "print('sk-not-a-key')\n")
+            put("repo/fixtures/sample.py", f"KEY = '{stripe}'\n")
+            git = lambda *a: subprocess.run(["git", "-C", f"{d}/repo", *a], capture_output=True, check=True)
+            git("init", "-q"), git("add", ".gitignore", "src/pay.py", "clean.py", "fixtures/sample.py")
+            assert sorted(os.path.relpath(p, f"{d}/repo") for p in si.git_key_files(f"{d}/repo")) == ["clean.py", "fixtures/sample.py", "src/pay.py"]  # candidates; the exact shapes are checked after
+            got = sorted((r[1][len(d) + 1:], r[2]) for r in si.scan_files([f"{d}/repo"]) if r[0] == "AI agent: secrets in reach")
+            assert got == [("repo/src/pay.py", "Stripe live key, line 1")], got
+            assert si.git_key_files(f"{d}/app") is None  # app/.git isn't a real repo: the caller reads the files itself
+            shutil.rmtree(f"{d}/repo")
+        everything = [r for r in si.scan_files([d], all_projects=True) if r[0] == "AI agent: secrets in reach"]
+        assert any(r[1].endswith("notes/todo.txt") for r in everything)  # --files-only: the folder given is the project
+        assert not any(k in str(r) for r in everything for k in (stripe, aws, gh)), "a key value reached a row"
+    assert si.fix_for("AI agent: secrets in reach", "/p/settings.py")[0].startswith("Rotate the keys")
+    assert si.fix_for("AI agent: secrets in reach", "/p/.env.local")[0].startswith("Keep agents away")
+
+
 def test_setup_changes():
     import secinspect as si
     # in --watch, a change is one line of the message and the banner's first line counts it
@@ -1434,6 +1488,7 @@ if __name__ == "__main__":
     test_launch_agent()
     test_old_brew_bundle()
     test_shown()
+    test_secret_rows()
     test_setup_changes()
     test_agent_fixes()
     test_dev_tools()

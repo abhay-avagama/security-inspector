@@ -781,6 +781,74 @@ def check_ssh_keys():
     return rows
 
 
+# Keys left in project files: the first weakness on CERT-In's list in CIAD-2026-0049 (AI agents as attackers), and what an
+# agent that reads the folder, a dependency, or a push to a public repo gets. Shapes with a provider's own prefix only, so a
+# hit is rarely a placeholder; the value is never printed or stored, only the kind and the line.
+# ponytail: no entropy guessing and no git history (gitleaks and trufflehog do those); Google "AIza" and Razorpay "rzp_live_"
+# ids are left out because they are meant to be public. Add a shape here when a miss shows up.
+SECRET_KINDS = [(label, re.compile(rx)) for label, rx in (
+    ("private key", rb"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----[^-]{0,20000}"),
+    ("AWS access key", rb"\bAKIA[0-9A-Z]{16}\b"),
+    ("GitHub token", rb"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})"),
+    ("Stripe live key", rb"\b[sr]k_live_[A-Za-z0-9]{20,}"),
+    ("Slack token", rb"\bxox[baprs]-[A-Za-z0-9-]{20,}"),
+    ("Anthropic API key", rb"\bsk-ant-[A-Za-z0-9_-]{40,}"),
+    ("OpenAI API key", rb"\bsk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_-]{40,}"),
+    ("npm token", rb"\bnpm_[A-Za-z0-9]{36}\b"),
+    ("PyPI token", rb"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}"),
+    ("SendGrid key", rb"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"),
+    ("Supabase service_role key", rb"\beyJ[A-Za-z0-9_-]{10,}\.(eyJ[A-Za-z0-9_-]{10,})\.[A-Za-z0-9_-]{10,}"))]
+SECRET_FILES = re.compile(r"(\.(py|jsx?|tsx?|mjs|cjs|rb|go|php|java|kt|swift|cs|sh|json|ya?ml|toml|ini|cfg|conf|properties|xml|tf|tfvars|txt|md|ipynb|"
+                          r"sql|pem|key|html|vue|svelte|gradle|plist)|/Dockerfile|/\.npmrc|/\.pypirc|/\.netrc)$", re.I)
+SECRET_HINT = re.compile(rb"-----BEGIN|AKIA|gh[pousr]_|github_pat_|_live_|xox[baprs]-|sk-|npm_|pypi-AgEI|SG\.|eyJ")  # one pass; most files stop here
+# ponytail: test, docs and example folders are skipped because the keys there are nearly always made up (18 of 112 hits on
+# one real machine); a real key parked in one is missed
+NOT_SOURCE = re.compile(r"/(site-packages|vendor|dist|build|\.?venv|target|\.next|\.nuxt|coverage|\.terraform|Pods|fixtures|testdata|"
+                        r"tests?|__tests__|spec|e2e|mocks?|__mocks__|docs?|examples?)(/|$)")
+
+
+# fixed strings: git's regex engine took 10 s on some repos; the exact shapes are checked here afterwards
+GIT_HINTS = ("-----BEGIN", "AKIA", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "sk_live_", "rk_live_", "xoxb-", "xoxa-", "xoxp-",
+             "xoxr-", "xoxs-", "sk-", "npm_", "pypi-AgEI", "SG.", "eyJ")
+
+
+def git_key_files(repo):
+    """Tracked files in a git repo that hold a key-shaped string: what a push would publish. git grep reads the index far
+    faster than opening every file here. None when git can't answer; the caller then reads the files itself.
+    ponytail: a new file isn't seen until it is added (git grep --untracked took 25 s in one repo full of data files). Read-only; core.fsmonitor is forced off so a repo's own config can't make git run a program."""
+    try:
+        p = subprocess.run(["git", "-C", repo, "-c", "core.fsmonitor=false", "grep", "-I", "-l", "-z", "-F",
+                            *[x for h in GIT_HINTS for x in ("-e", h)]],
+                           capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode not in (0, 1):  # 1: nothing matched; anything else: not a usable repo (or one git refuses to open)
+        return None
+    return [os.path.join(repo, f) for f in p.stdout.decode("utf-8", "replace").split("\0") if f]
+
+
+def secret_rows(path, data):
+    """One row per kind of key in a file: what it is and the first line it is on, never the value."""
+    rows = []
+    for label, rx in SECRET_KINDS if SECRET_HINT.search(data) else ():
+        hits = [m for m in rx.finditer(data) if b"EXAMPLE" not in m[0].upper()]
+        if label == "private key":
+            hits = [m for m in hits if not ssh_key_encrypted(m[0].decode("ascii", "replace") + "-----")]
+        if label.startswith("Supabase"):  # a JWT whose payload says role service_role: it skips row-level security
+            def service(m):
+                try:
+                    return b"service_role" in base64.urlsafe_b64decode(m[1] + b"=" * (-len(m[1]) % 4))
+                except ValueError:
+                    return False
+            hits = [m for m in hits if service(m)]
+        if hits:
+            line = data.count(b"\n", 0, hits[0].start()) + 1
+            rows.append(("AI agent: secrets in reach", path, f"{label}, line {line}" + (f" and {len(hits) - 1} more" if len(hits) > 1 else ""),
+                         "REVIEW", "a key in a project file: an agent working here, a dependency or a push to a public repo gets it. "
+                                   "Rotate it, then load it from the environment or a secret manager"))
+    return rows
+
+
 def env_rows(d, dirs, files, home=HOME):
     """A folder an agent works in (it has CLAUDE.md, AGENTS.md, .claude/ ...) that also holds a .env."""
     envs = sorted(f for f in files if f == ".env" or (f.startswith(".env.") and not f.endswith((".example", ".sample", ".template"))))
@@ -1501,13 +1569,36 @@ def inspect_file(path, read):
     return rows, bundles
 
 
-def scan_files(roots):
+def scan_files(roots, all_projects=False):
     roots = sorted({os.path.realpath(os.path.expanduser(r)) for r in roots})
     roots = [r for r in roots if not any(r.startswith(o + os.sep) for o in roots)]  # nested roots = duplicate rows
-    rows, bundles = [], []
+    rows, bundles, proj, gitroot, keys = [], [], "", "", {}
+    small = lambda p: os.path.isfile(p) and not os.path.islink(p) and os.path.getsize(p) < 1_000_000  # ponytail: bigger is data or a bundle
     for root in roots:
         for d, dirs, files in os.walk(root):
+            # Keys are looked for inside projects only. A git repo is asked through git grep; a folder an agent works in
+            # that isn't a repo (and, with --files-only, whatever was given) is read file by file.
+            if proj and not (d + "/").startswith(proj + "/"):
+                proj = ""
+            mine = d != HOME and "/.cache/" not in d + "/"  # a package cache holds other people's code
+            if mine and (".git" in dirs or ".git" in files):
+                found = git_key_files(d)
+                if found is None:
+                    proj = proj or d
+                else:
+                    gitroot = d
+                    for p in found:
+                        try:
+                            if not NOT_SOURCE.search(os.path.dirname(p)[len(d):]) and not os.path.basename(p).startswith(".env") and small(p):
+                                keys.update({(r[1], r[2]): r for r in secret_rows(p, open(p, "rb").read())})
+                        except OSError:
+                            pass
+            in_git = gitroot and (d + "/").startswith(gitroot + "/")
+            if not proj and not in_git and mine and (all_projects or AGENT_MARKERS & set(files)):
+                proj = d
             dirs[:] = [x for x in dirs if x not in SKIP]
+            # ponytail: a folder with more than 20 .json files holds data, not config; reading those took minutes on a real home folder
+            data_dump = sum(f.endswith(".json") for f in files) > 20
             rows += env_rows(d, dirs, files)
             if "SKILL.md" in files:
                 FOUND_SKILL_DIRS.add(d)
@@ -1527,6 +1618,12 @@ def scan_files(roots):
 
                 if f.lower().endswith(ARCHIVES) and os.path.isfile(p):
                     read.path = p
+                try:
+                    if proj and not in_git and SECRET_FILES.search("/" + f) and not NOT_SOURCE.search(d[len(proj):]) \
+                            and not (data_dump and f.endswith(".json")) and small(p):
+                        keys.update({(r[1], r[2]): r for r in secret_rows(p, read())})
+                except OSError:
+                    pass
                 r, b = inspect_file(p, read)
                 rows += r
                 bundles += b
@@ -1535,7 +1632,7 @@ def scan_files(roots):
             rows.append((pkg["name"], pkg["lock_file"], "malware lock", "AFFECTED", "malware daemon may be running: " + pkg["cleanup"]))
         if not any(r[0] == pkg["name"] for r in rows):
             rows.append((pkg["name"], "-", "-", "NOT FOUND", ""))
-    return rows + bundle_summary(bundles)
+    return rows + [keys[k] for k in sorted(keys)] + bundle_summary(bundles)
 
 
 # --- Every pinned dependency, against OSV (opt-in: --osv) --------------------------------------------
@@ -2094,6 +2191,10 @@ def fix_for(item, where, note=""):
     if item == "AI agent: secrets in reach":
         if "/.ssh/" in where:
             return ("Put a passphrase on SSH private keys", "ssh-keygen -p -f <key>   # macOS: then ssh-add --apple-use-keychain <key>")
+        if not os.path.basename(where).startswith(".env"):
+            return ("Rotate the keys left in project files and move them out",
+                    "rotate each key at its provider first (a key that sat in a file may already be known), then read it from the "
+                    "environment or a secret manager; if the file was ever committed, the key is in git history too")
         return ("Keep agents away from .env files",
                 'add "permissions": {"deny": ["Read(./.env*)"]} to the project\'s .claude/settings.json, or keep secrets in a secret manager')
     if item == "Setting: automatic security updates" and where in ("unattended-upgrades", "dnf-automatic"):
@@ -2993,7 +3094,7 @@ def main(argv):
         print("openssl not found: CA bundles are judged by which roots they hold, not by a chain test", file=sys.stderr)
     if args.files_only:  # the repo, not the runner: no binaries, caches, trust stores, keys or home configs (docker
         # images are only listed by digest; --docker reads them)
-        rows = scan_files(roots) + check_docker(args.docker)
+        rows = scan_files(roots, all_projects=True) + check_docker(args.docker)
         rows += check_skills(home=os.path.join(roots[0], ".no-home"), extra=FOUND_SKILL_DIRS)
         rows += check_agent_feed(os.path.join(roots[0], ".no-home"))  # a repo's .mcp.json: pinned versions only, not this machine's npx cache
         rows += check_osv() if args.osv else []
