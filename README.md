@@ -146,7 +146,7 @@ sudo crontab -e
 
 `--notify URL` posts `{"text": ..., "content": ...}`, which Slack, Teams and Discord webhooks all read.
 `--mail ADDRESS` sends through the server's own `sendmail`. The first run reports everything it found;
-after that only NEW and FIXED lines. These two flags are the only way findings leave the machine, and
+after that only NEW and FIXED lines. A finding is called FIXED only by a run that could check it: if a version can't be read, or the vendor's notices, OSV or Docker can't be reached, it is reported once as UNCHECKED and kept until a later run settles it. These two flags are the only way findings leave the machine, and
 only to the place you name.
 
 On a Mac, `--install` (without sudo) also writes a LaunchAgent, `~/Library/LaunchAgents/now.amiaffected.watch.plist`,

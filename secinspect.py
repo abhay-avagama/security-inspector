@@ -2412,10 +2412,26 @@ def watch_diff(rows, state_file):
         first = False
     except (OSError, ValueError, KeyError, TypeError):
         before, first = {}, True
+    # A finding that is gone counts as fixed only if this run could judge it. If the same item and place now reads UNKNOWN,
+    # or the source it came from couldn't be had (vendor notices, OSV, Docker), it is kept as it was, said once as UNCHECKED,
+    # and called fixed only by a later run that could check.
+    # ponytail: sources are told apart by row shape; a new source that can fail needs a line here
+    blind = [(r[0], str(r[1])) for r in rows if r[3] == "UNKNOWN"]
+    def unchecked(f):
+        item, where = f.split(" | ")[:2]
+        return any((i, w) in ((item, where), (item, "-")) or i.endswith("security notices") and re.search(r"\((apt|dnf)\)$", where)
+                   or i == "Docker" and where.startswith("docker:") for i, w in blind)
+    held = {k: before[k] for k in before.keys() - now.keys() if unchecked(before[k])}
+    try:
+        told = set(json.load(open(state_file)).get("held", []))
+    except (OSError, ValueError, AttributeError):
+        told = set()
     os.makedirs(os.path.dirname(os.path.abspath(state_file)), exist_ok=True)
     with open(state_file, "w") as fh:
-        json.dump({"when": datetime.datetime.now().isoformat(timespec="seconds"), "findings": sorted(now.values())}, fh, indent=1)
-    return sorted(now[k] for k in now.keys() - before.keys()), sorted(before[k] for k in before.keys() - now.keys()), first
+        json.dump({"when": datetime.datetime.now().isoformat(timespec="seconds"), "findings": sorted([*now.values(), *held.values()]),
+                   "held": sorted(held.values())}, fh, indent=1)
+    return (sorted(now[k] for k in now.keys() - before.keys()) + sorted(f.rsplit(" | ", 1)[0] + " | UNCHECKED" for f in held.values() if f not in told),
+            sorted(before[k] for k in before.keys() - now.keys() - held.keys()), first)
 
 
 CHANGE_ITEMS = ("AI agent: skill changes", SETUP_CHANGES)  # --baseline rows: each is an event of one run, not a standing finding
@@ -2424,14 +2440,16 @@ CHANGE_ITEMS = ("AI agent: skill changes", SETUP_CHANGES)  # --baseline rows: ea
 def watch_message(new, fixed, first, rows, changed=()):
     host = platform.node()
     patch = [x for x in new if x.endswith(" | PATCH")]  # a fix reached this machine's package sources
-    new, fixed = [x for x in new if x not in patch], [x for x in fixed if not x.endswith(" | PATCH")]
+    unsure = [x.rsplit(" | ", 1)[0] for x in new if x.endswith(" | UNCHECKED")]  # listed before, couldn't be checked this run
+    new, fixed = [x for x in new if x not in patch and not x.endswith(" | UNCHECKED")], [x for x in fixed if not x.endswith(" | PATCH")]
     affected = sum(r[3] == "AFFECTED" for r in rows)
-    ready = f", {len(patch)} fix(es) ready to apply" if patch else ""
+    ready = (f", {len(patch)} fix(es) ready to apply" if patch else "") + (f", {len(unsure)} could not be checked" if unsure else "")
     head = (f"Am I affected? is now watching {host}: {affected} affected, {len(new) - affected if first else 0} to review{ready}"
             if first else f"Am I affected? on {host}: {len(new)} new, {len(fixed)} fixed since the last run{ready}"
             + (f", {len(changed)} change(s) in your agent setup" if changed else ""))
     lines = [head] + [f"PATCH  {x.split(' | ')[1]}: run --fix to apply it" for x in patch[:30]]
     lines += [f"CHANGED  {r[1]}: {r[2]} ({r[4]})" for r in list(changed)[:30]]
+    lines += [f"UNCHECKED  {x}: listed last run and could not be checked this run, so it is not counted as fixed" for x in unsure[:30]]
     lines += [f"NEW  {x}" for x in new[:30]] + [f"FIXED  {x}" for x in fixed[:30]]
     if len(new) + len(fixed) > 60:
         lines.append("... and more: run it by hand for the full list")
@@ -2666,10 +2684,12 @@ def sha256_file(path):
 
 def recheck(u):
     rows = [r for a in ADVISORIES["versions"] if a["name"] in u["items"] for r in check_version(a)]
-    rows += [r for r in check_distro() if r[0] in u["items"]]
+    distro = check_distro()
+    rows += [r for r in distro if r[0] in u["items"]]
+    blind = any(r[0].endswith("security notices") and r[3] == "UNKNOWN" for r in distro)  # the notices couldn't be read this time
     def status(i, w):
         if i in VENDOR_FIXES:  # a notice row disappears once nothing is pending for that package
-            return next((r[3] for r in rows if r[0] == i), "OK")
+            return next((r[3] for r in rows if r[0] == i), "UNKNOWN" if blind else "OK")
         return next((r[3] for r in rows if (r[0], str(r[1])) == (i, w)), "NOT FOUND")
     return {f"{i} | {w}": status(i, w) for i, w in u["rows"]}
 

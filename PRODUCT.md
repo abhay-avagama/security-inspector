@@ -46,7 +46,7 @@ Every installed package checked against the distro vendor's own notices, ranked 
 
 Promises every version must keep:
 
-- **Nothing leaves the machine.** No data about the machine is sent. The only network calls are read-only downloads of public files (the cve.now feed, the distro vendor's security notices, CISA's exploited list); the package list is matched on the machine. `--no-update-check` uses the last copies only. With `--fix`, the package manager downloads updates from the sources the machine already uses; nothing goes to us.
+- **Nothing leaves the machine.** No data about the machine is sent. The only network calls are read-only downloads of public files (the cve.now feed, the distro vendor's security notices, CISA's exploited list); the package list is matched on the machine. `--no-update-check` uses the last copies only. Two things send data, and only when you ask for them by flag: `--osv` sends package names and versions from your lockfiles to api.osv.dev, and `--watch` with `--notify` or `--mail` sends the changed findings to the webhook or address you name. With `--fix`, the package manager downloads updates from the sources the machine already uses; nothing goes to us.
 - **Nothing changes without a yes.** `--fix` runs only from a signed installed copy, asks before every update, can't be told to skip asking, and refuses to run if its audit log has been edited.
 - **One command, no install.** `curl | sh`, standard library only, no dependencies. Installing is needed only for `--fix` and signed updates; scanning never needs it.
 - **Readable before running.** The `run` script, `secinspect.py` and `advisories.json` are linked from the page so people can read them first.

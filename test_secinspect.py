@@ -1195,6 +1195,45 @@ def test_skill_changes():
         assert check_skill_changes([a, f"{h}/skills/b"], base)[0][3] == "OK"  # baseline moved forward
 
 
+def test_watch_unchecked():
+    """A finding the run couldn't judge is never called fixed: it is held, said once, and settled by a run that could check."""
+    import secinspect as si
+    with tempfile.TemporaryDirectory() as d:
+        st = f"{d}/watch.json"
+        bad = [("PHP", "/usr/bin/php", "8.2.1", "AFFECTED", ""), ("Ubuntu: openssl", "libssl3 openssl (apt)", "3.0.2", "AFFECTED", ""),
+               (si.OSV_ITEM, "/app/package-lock.json", "npm x 1.0.0", "AFFECTED", ""), ("LiteLLM", "docker:app:latest", "sha256:1", "AFFECTED", ""),
+               ("nginx", "nginx (apt)", "1.24", "AFFECTED", "")]
+        watch_diff(bad, st)
+        blind = [("PHP", "/usr/bin/php", "?", "UNKNOWN", "couldn't read version"), ("Ubuntu security notices", "-", "-", "UNKNOWN", "couldn't download"),
+                 (si.OSV_ITEM, "-", "-", "UNKNOWN", "couldn't check"), ("Docker", "-", "-", "UNKNOWN", "not reachable")]
+        new, fixed, _ = watch_diff(blind, st)
+        assert fixed == [] and len(new) == 5 and all(x.endswith(" | UNCHECKED") for x in new), (new, fixed)
+        msg = watch_message(new, fixed, False, blind)
+        assert msg.splitlines()[0].endswith("0 new, 0 fixed since the last run, 5 could not be checked") and "FIXED" not in msg, msg
+        assert "UNCHECKED  PHP | /usr/bin/php: listed last run and could not be checked" in msg, msg
+        assert watch_diff(blind, st) == ([], [], False)  # said once, not every six hours
+        assert watch_diff(bad, st) == ([], [], False)  # back and still affected: neither new nor fixed
+        watch_diff(blind, st)
+        new, fixed, _ = watch_diff([("PHP", "/usr/bin/php", "8.2.30", "OK", "")], st)  # a run that could check settles it
+        assert new == [] and len(fixed) == 5, (new, fixed)
+        # an UNKNOWN somewhere else holds nothing back
+        watch_diff(bad[:1] + bad[4:], st)
+        new, fixed, _ = watch_diff([("Node.js", "/usr/bin/node", "?", "UNKNOWN", ""), ("Docker", "-", "-", "UNKNOWN", "")], st)
+        assert new == [] and len(fixed) == 2, (new, fixed)
+    # --fix: when the vendor's notices can't be read after an update, the recheck says UNKNOWN, not OK
+    keep, fixes = si.check_distro, dict(si.VENDOR_FIXES)
+    try:
+        si.VENDOR_FIXES["Ubuntu: openssl"] = {"openssl": "3.0.2-1"}
+        u = {"items": ["Ubuntu: openssl"], "rows": [("Ubuntu: openssl", "openssl (apt)")]}
+        si.check_distro = lambda: [("Ubuntu security notices", "-", "-", "UNKNOWN", "couldn't read")]
+        assert si.recheck(u) == {"Ubuntu: openssl | openssl (apt)": "UNKNOWN"}
+        si.check_distro = lambda: []
+        assert si.recheck(u) == {"Ubuntu: openssl | openssl (apt)": "OK"}
+    finally:
+        si.check_distro = keep
+        si.VENDOR_FIXES.clear(); si.VENDOR_FIXES.update(fixes)
+
+
 def test_watch():
     with tempfile.TemporaryDirectory() as d:
         st = f"{d}/state/watch.json"
@@ -1544,6 +1583,7 @@ if __name__ == "__main__":
     test_old_brew_bundle()
     test_shown()
     test_mark_new()
+    test_watch_unchecked()
     test_secret_rows()
     test_setup_changes()
     test_agent_fixes()
