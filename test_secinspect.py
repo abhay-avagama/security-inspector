@@ -971,6 +971,25 @@ def test_agent_inventory():
         pk = w.agent_feed({"npm": ["x-mcp", "quiet-mcp"]}, fake)
         assert [p["package"] for p in pk] == ["x-mcp"] and [(a["id"], a["osv"], a["severity"]) for a in pk[0]["advisories"]] == [("CVE-2026-9", "GHSA-1", "HIGH"), ("MAL-1", "MAL-1", "MALICIOUS")], pk
         assert pk[0]["advisories"][0]["ranges"] == [["0", "1.2.0"], ["2.0.0", "2.0.3", "last"]] and pk[0]["advisories"][0]["summary"] == "path traversal"
+        assert pk[0]["advisories"][1]["ranges"] == [["9.9.9", "9.9.9", "last"]], pk  # a malware record that names versions: only those
+        mal = lambda **a: w.feed_advisory({"id": "MAL-2", "affected": [{"package": {"name": "p"}, **a}]}, "p")["ranges"]
+        assert mal(versions=["1.10.1", "1.9.0"], ranges=[{"events": [{"introduced": "0"}]}]) == [["1.9.0", "1.9.0", "last"], ["1.10.1", "1.10.1", "last"]]
+        assert mal(ranges=[{"events": [{"introduced": "1.0.16"}]}]) == [["1.0.16", ""]] and mal() == [["0", ""]]
+        # every package named like an MCP server in OpenSSF's malicious-packages listing joins the watch list
+        paths = ["osv/malicious/npm/@evil/mcp-tools/MAL-1.json", "osv/malicious/npm/left-pad2/MAL-2.json", "osv/malicious/pypi/mcp-runcmd/MAL-3.json",
+                 "osv/malicious/npm/x-mcp/MAL-4.json", "osv/malicious/npm/x-mcp/MAL-5.json", "osv/malicious/npm/@modelcontext/sdk/MAL-6.json"]
+        assert w.with_malicious({"npm": ["x-mcp", "quiet-mcp"]}, paths) == {"npm": ["@evil/mcp-tools", "@modelcontext/sdk", "quiet-mcp", "x-mcp"], "PyPI": ["mcp-runcmd"]}
+        si.AGENT_FEED = {"packages": [{"ecosystem": "npm", "package": "p", "advisories": [{"id": "MAL-2", "osv": "MAL-2", "severity": "MALICIOUS", "ranges": mal(versions=["1.10.1"]), "summary": ""}]}]}
+        try:  # the tampered release is malicious; the one before and the one after are not
+            assert [len(si.feed_hits("npm", "p", v)[0]) for v in ("1.10.0", "1.10.1", "1.10.2", "")] == [0, 1, 0, 0]
+            assert si.feed_row("n", "/p", "p", "npm", "p", "1.10.1")[3] == "AFFECTED" and si.feed_row("n", "/p", "p", "npm", "p", "1.10.2") is None
+            # a package that is malicious at every version is AFFECTED with no version pinned too; one bad release is not
+            si.AGENT_FEED["packages"].append({"ecosystem": "npm", "package": "squat-mcp", "advisories": [{"id": "MAL-3", "osv": "MAL-3", "severity": "MALICIOUS", "ranges": [["0", ""]], "summary": ""}]})
+            assert si.feed_row("n", "/p", "squat-mcp", "npm", "squat-mcp", "")[2:4] == ("squat-mcp", "AFFECTED")
+            assert si.feed_row("n", "/p", "squat-mcp", "npm", "squat-mcp", "3.0.0")[3] == "AFFECTED" and si.feed_row("n", "/p", "p", "npm", "p", "")[3] == "REVIEW"
+            assert "published with malicious code (MAL-2)" in si.feed_row("n", "/p", "p", "npm", "p", "")[4]
+        finally:
+            si.AGENT_FEED = feed
         assert w.agent_feed_candidates(pk, pk) == [] and "x-mcp CVE-2026-9" in w.agent_feed_candidates([], pk)[0]["title"]
         with tempfile.TemporaryDirectory() as t:  # the block is rewritten in place and the file still parses, eol untouched
             shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "advisories.json"), t)

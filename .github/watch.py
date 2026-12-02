@@ -15,12 +15,14 @@ labelled `queue`; the release is still signed by hand after merging, so nothing 
 Usage: python3 .github/watch.py [--dry-run] [--days 14] [--refresh-eol] [--refresh-agent-feed]   (needs `gh` logged in unless --dry-run)
 """
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
@@ -379,9 +381,15 @@ def osv_post(url, body=None):
 def feed_advisory(d, name):
     """One OSV record as the feed keeps it: id (the CVE when there is one), severity, [first affected, first fixed] ranges
     for this package ("" = no fix listed; a third item "last" = the second is the last affected version) and a short summary."""
-    ranges = []
+    ranges, mal = [], d["id"].startswith("MAL-")
     for a in d.get("affected", []):
         if a.get("package", {}).get("name") != name:
+            continue
+        if mal and a.get("versions"):
+            # a malware record that names versions: exactly those. Many also carry a catch-all "from 0" range, which would
+            # call every release of a real package malicious when one release was tampered with (@mastra/mcp, @browserbasehq/mcp).
+            # ponytail: a later bad release of the same package is missed until OpenSSF adds it to the record
+            ranges += [[v, v, "last"] for v in a["versions"]]
             continue
         for r in a.get("ranges", []):
             lo = None
@@ -394,12 +402,34 @@ def feed_advisory(d, name):
                     ranges.append([lo, ev["last_affected"], "last"]); lo = None
             if lo is not None:
                 ranges.append([lo, ""])
-        if not a.get("ranges"):  # a malicious package lists versions, or nothing: every version
+        if not a.get("ranges"):  # a malware record with neither ranges nor versions: every version
             ranges.append(["0", ""])
-    cve = next((x for x in d.get("aliases", []) if x.startswith("CVE-")), "")
-    sev = "MALICIOUS" if d["id"].startswith("MAL-") else str((d.get("database_specific") or {}).get("severity", "")).upper()
-    return {"id": cve or d["id"], "osv": d["id"], "severity": sev, "ranges": sorted(ranges),
+    cve = next((x for x in d.get("aliases", []) if x.startswith(("CVE-", "MAL-"))), "")  # PyPA also re-issues malware records as PYSEC-…
+    sev = "MALICIOUS" if mal else str((d.get("database_specific") or {}).get("severity", "")).upper()
+    return {"id": cve or d["id"], "osv": d["id"], "severity": sev, "ranges": sorted(ranges, key=lambda r: (nums(r[0]), r)),
             "summary": " ".join((d.get("summary") or d.get("details") or "").split())[:110]}
+
+
+MAL_REPO = "https://github.com/ossf/malicious-packages"  # OpenSSF's list of packages published with malicious code; OSV's MAL- records
+MAL_NAME = re.compile(r"mcp|modelcontext", re.I)  # ponytail: by name, so a malicious MCP server not called one is only caught once it is on the watch list
+
+
+def malicious_listing(repo=MAL_REPO):
+    """The paths of every npm and PyPI record in the malicious-packages repository: the file listing only, no file contents."""
+    with tempfile.TemporaryDirectory() as t:
+        subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", "--depth", "1", repo, t], check=True, timeout=300)
+        return subprocess.run(["git", "-C", t, "ls-tree", "-r", "--name-only", "HEAD", "osv/malicious/npm", "osv/malicious/pypi"],
+                              check=True, capture_output=True, text=True, timeout=300).stdout.splitlines()
+
+
+def with_malicious(watch, paths):
+    """The watch list plus every package in the listing whose name says MCP (osv/malicious/<ecosystem>/<package>/MAL-….json)."""
+    out = {eco: set(names) for eco, names in watch.items()}
+    for p in paths:
+        _, _, eco, *name, _ = p.split("/")
+        if MAL_NAME.search("/".join(name)):
+            out.setdefault({"npm": "npm", "pypi": "PyPI"}[eco], set()).add("/".join(name))
+    return {eco: sorted(names) for eco, names in out.items()}
 
 
 def agent_feed(watch, fetch=osv_post):
@@ -407,11 +437,15 @@ def agent_feed(watch, fetch=osv_post):
     out = []
     for eco, names in sorted(watch.items()):
         names = sorted(set(names))
-        res = fetch(OSV_QUERY, {"queries": [{"package": {"name": n, "ecosystem": eco}} for n in names]})["results"]
+        res = [r for i in range(0, len(names), 500)  # OSV takes at most 1,000 queries in one request
+               for r in fetch(OSV_QUERY, {"queries": [{"package": {"name": n, "ecosystem": eco}} for n in names[i:i + 500]]})["results"]]
+        ids = sorted({v["id"] for r in res for v in r.get("vulns", [])})
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:  # a few hundred small records, one request each
+            recs = dict(zip(ids, pool.map(lambda i: fetch(OSV_VULN.format(i)), ids)))
         for n, r in zip(names, res):
             got = {}
             for i in sorted(v["id"] for v in r.get("vulns", [])):
-                a = feed_advisory(fetch(OSV_VULN.format(i)), n)
+                a = feed_advisory(recs[i], n)
                 # PyPA re-issues GitHub's advisories as PYSEC-…: one entry per CVE, GitHub's first since it rates severity
                 if a["ranges"] and (a["id"] not in got or (not got[a["id"]]["severity"] and a["severity"])):
                     got[a["id"]] = a
@@ -519,7 +553,7 @@ def main(argv):
     if args.refresh_eol:
         return refresh_eol(eol_apis())
     if args.refresh_agent_feed:
-        return refresh_agent_feed(agent_feed(ADVISORIES["agent_feed"]["watch"]))
+        return refresh_agent_feed(agent_feed(with_malicious(ADVISORIES["agent_feed"]["watch"], malicious_listing())))
     known = known_cves()
     since = (date.today() - timedelta(days=args.days)).isoformat()
     zsince = (date.today() - timedelta(days=3)).isoformat()  # vendor notes are same-day; KEV can lag weeks
@@ -536,7 +570,7 @@ def main(argv):
         print(f"skip Electron releases: {e}", file=sys.stderr)
     cands += eol_candidates(ADVISORIES["eol"]["products"], eol_apis())
     try:
-        cands += agent_feed_candidates(ADVISORIES["agent_feed"]["packages"], agent_feed(ADVISORIES["agent_feed"]["watch"]))
+        cands += agent_feed_candidates(ADVISORIES["agent_feed"]["packages"], agent_feed(with_malicious(ADVISORIES["agent_feed"]["watch"], malicious_listing())))
     except Exception as e:
         print(f"skip agent feed: {e}", file=sys.stderr)
     checked = {a["name"]: a.get("checked") for a in ADVISORIES["versions"] + ADVISORIES["distro"] + ADVISORIES["packages"]}

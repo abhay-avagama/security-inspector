@@ -372,7 +372,8 @@ def feed_hits(eco, package, version):
     entry = next((p for p in AGENT_FEED["packages"] if p["package"] == package and p["ecosystem"].lower() == eco.lower()), None)
     every = entry["advisories"] if entry else []
     covers = lambda lo, hi, last=None: key(lo) <= key(version) and (not hi or key(version) < key(hi) or (last and key(version) == key(hi)))
-    return [a for a in every if version and any(covers(*r) for r in a["ranges"])], every
+    # ["0", ""] is every version there is (a package published only to do harm), so it holds with no version known too
+    return [a for a in every if any(r == ["0", ""] or (version and covers(*r)) for r in a["ranges"])], every
 
 
 def feed_row(name, path, label, eco, package, version, pin=" and pin it"):
@@ -385,8 +386,11 @@ def feed_row(name, path, label, eco, package, version, pin=" and pin it"):
         what = "a malicious package" if any(a["severity"] == "MALICIOUS" for a in hits) else \
             f"{len(hits)} known ({ {0: 'critical', 1: 'high', 2: 'medium', 3: 'low'}.get(worst, 'unrated')})"
         ids = ", ".join(a["id"] for a in sorted(hits, key=lambda a: FEED_RANK.get(a["severity"], 9))[:3]) + (", …" if len(hits) > 3 else "")
-        return (name, path, f"{label} {version}", "AFFECTED" if worst <= 1 else "REVIEW", f"{what}: {ids}; {fix}")
+        return (name, path, f"{label} {version}".strip(), "AFFECTED" if worst <= 1 else "REVIEW", f"{what}: {ids}; {fix}")
     if every and not version:
+        if bad := [a["id"] for a in every if a["severity"] == "MALICIOUS"]:  # some releases, not all: can't say which one would start
+            return (name, path, label, "REVIEW", f"releases of this package were published with malicious code ({', '.join(bad[:3])}) and "
+                    f"{'no version is pinned' if pin else 'its version could not be read'}: remove it, or pin a release you have checked")
         return (name, path, label, "REVIEW",
                 f"{len(every)} advisories are known for this package and {'no version is pinned' if pin else 'its version could not be read'}, so it can't be judged: {fix}")
 
