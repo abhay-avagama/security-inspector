@@ -1167,6 +1167,24 @@ def cached(url, name, offline, max_age=6 * 3600):
     return path if os.path.exists(path) else None
 
 
+NOTICES_OLD, RELEASE_OLD = 3, 14  # days: notices are fetched again after 6 hours; a release comes out most days
+
+
+def age_days(path):
+    return int((time.time() - os.path.getmtime(path)) // 86400)
+
+
+def release_age_rows(d=None, today=None):
+    """One REVIEW row when this copy's advisory data is old: what was disclosed since isn't known to it, so a clean table isn't one."""
+    try:
+        rel = release_of(os.path.join(d or HERE, "advisories.json"))["released"]
+        days = ((today or datetime.date.today()) - datetime.date.fromisoformat(rel[:10])).days
+    except (KeyError, ValueError, TypeError):
+        return []
+    return [("Advisory data", os.path.join(d or HERE, "advisories.json"), f"released {rel[:10]}, {days} days ago", "REVIEW",
+             "this copy doesn't know what was disclosed since then, so a clean result may not be one: run --update, or fetch the current release from amiaffected.now")] if days > RELEASE_OLD else []
+
+
 def oval_notices(path, inst, lt):
     """[(title, severity, [cve], {installed package: first fixed version})] for the notices in a vendor OVAL file
     (Canonical, Debian, Red Hat, Alma, Rocky, Oracle) whose conditions hold on this machine. inst is {name: (version, source,
@@ -1357,6 +1375,9 @@ def check_vendor(os_text, offline):
         return [(f"{label} security notices", path, "-", "UNKNOWN", f"couldn't read {label}'s notices: {e}")]
     kev = kev_ids(offline)
     rows = vendor_rows(label, "apt" if deb else "dnf", notices, inst, kev or set(), lt)
+    if age_days(path) > NOTICES_OLD:  # the download failed, or --no-update-check: the old copy was used
+        rows.append((f"{label} security notices", path, f"{age_days(path)} days old", "REVIEW", f"{label}'s notices couldn't be refreshed, so fixes "
+                     "published since aren't counted: run without --no-update-check, or check the connection"))
     if kev is None:
         rows.append(("CISA exploited list", "-", "-", "UNKNOWN", "couldn't load CISA's KEV list, so exploited CVEs "
                      "aren't ranked first or marked AFFECTED (run without --no-update-check, or check the connection)"))
@@ -1698,6 +1719,22 @@ def osv_fetch(url, body=None):
         return json.load(r)
 
 
+def osv_ids(fetch, queries):
+    """The advisory ids OSV has for each query, in order. A long answer comes in pages (next_page_token) and all are read;
+    fewer answers than questions is an error, never a clean result."""
+    ids, todo = [[] for _ in queries], [(n, None) for n in range(len(queries))]
+    while todo:
+        batch, todo = todo[:1000], todo[1000:]  # OSV takes at most 1,000 queries in one request
+        res = fetch(OSV_BATCH, {"queries": [{**queries[n], **({"page_token": t} if t else {})} for n, t in batch]})["results"]
+        if len(res) != len(batch):
+            raise ValueError(f"asked about {len(batch)} packages and got {len(res)} answers")
+        for (n, _), r in zip(batch, res):
+            ids[n] += [x["id"] for x in (r or {}).get("vulns") or []]
+            if (r or {}).get("next_page_token"):
+                todo.append((n, r["next_page_token"]))
+    return ids
+
+
 def vkey(v):
     return tuple(int(x) for x in re.findall(r"\d+", v))
 
@@ -1723,11 +1760,8 @@ def check_osv(fetch=osv_fetch):
     keys = sorted(where)
     print(f"osv: sending {len(keys)} package names and versions to api.osv.dev, nothing else", file=sys.stderr)
     try:
-        hits = {}
-        for i in range(0, len(keys), 1000):  # ponytail: a package with >1000 advisories would need next_page_token
-            batch = keys[i:i + 1000]
-            res = fetch(OSV_BATCH, {"queries": [{"package": {"name": n, "ecosystem": e}, "version": v} for e, n, v in batch]})["results"]
-            hits.update({k: [x["id"] for x in r["vulns"]] for k, r in zip(batch, res) if r.get("vulns")})
+        found = osv_ids(fetch, [{"package": {"name": n, "ecosystem": e}, "version": v} for e, n, v in keys])
+        hits = {k: i for k, i in zip(keys, found) if i}
         ids = sorted({i for v in hits.values() for i in v})
         with concurrent.futures.ThreadPoolExecutor(8) as ex:
             details = dict(zip(ids, ex.map(lambda i: fetch(OSV_VULN.format(i)), ids)))
@@ -3155,6 +3189,7 @@ def main(argv):
         home = os.path.join(roots[0], ".no-home") if args.files_only else HOME
         rows += check_skill_changes(skill_dirs(home=home, extra=FOUND_SKILL_DIRS), os.path.expanduser(args.skills_baseline),
                                     agent_inventory(rows, home))
+    rows += release_age_rows()
     if args.watch:  # cron mode: say only what changed
         # with --baseline: a new MCP server, hook or skill is reported once, when it appears, and never as "fixed" the run after
         changed = [r for r in rows if r[0] in CHANGE_ITEMS and r[3] == "REVIEW"]

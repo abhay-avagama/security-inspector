@@ -146,7 +146,7 @@ sudo crontab -e
 
 `--notify URL` posts `{"text": ..., "content": ...}`, which Slack, Teams and Discord webhooks all read.
 `--mail ADDRESS` sends through the server's own `sendmail`. The first run reports everything it found;
-after that only NEW and FIXED lines. A finding is called FIXED only by a run that could check it: if a version can't be read, or the vendor's notices, OSV or Docker can't be reached, it is reported once as UNCHECKED and kept until a later run settles it. These two flags are the only way findings leave the machine, and
+after that only NEW and FIXED lines. A finding is called FIXED only by a run that could check it: if a version can't be read, or the vendor's notices, OSV or Docker can't be reached, it is reported once as UNCHECKED and kept until a later run settles it. Old data is said too: a copy whose advisory data was released more than 14 days ago, or vendor notices that couldn't be refreshed for more than 3 days, each add a REVIEW line, because a clean result on old data isn't a clean result. These two flags are the only way findings leave the machine, and
 only to the place you name.
 
 On a Mac, `--install` (without sudo) also writes a LaunchAgent, `~/Library/LaunchAgents/now.amiaffected.watch.plist`,

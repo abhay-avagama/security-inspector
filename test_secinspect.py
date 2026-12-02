@@ -1195,6 +1195,43 @@ def test_skill_changes():
         assert check_skill_changes([a, f"{h}/skills/b"], base)[0][3] == "OK"  # baseline moved forward
 
 
+def test_freshness_and_osv_pages():
+    import secinspect as si
+    import datetime
+    import time
+    # advisory data: quiet while recent, one REVIEW row once it is old, nothing when the copy carries no release stamp
+    with tempfile.TemporaryDirectory() as d:
+        json.dump({"release": {"released": "2026-12-01T06:00:00Z"}}, open(os.path.join(d, "advisories.json"), "w"))
+        assert si.release_age_rows(d, datetime.date(2026, 12, 15)) == []
+        row = si.release_age_rows(d, datetime.date(2026, 12, 16))[0]
+        assert row[2:4] == ("released 2026-12-01, 15 days ago", "REVIEW") and "--update" in row[4], row
+        json.dump({}, open(os.path.join(d, "advisories.json"), "w"))
+        assert si.release_age_rows(d, datetime.date(2027, 1, 1)) == []
+        f = os.path.join(d, "old"); open(f, "w").close()
+        os.utime(f, (time.time() - 5 * 86400 - 60,) * 2)
+        assert si.age_days(f) == 5 and si.age_days(os.path.join(d, "advisories.json")) == 0
+    # OSV: a second page is read, and fewer answers than questions is an error, not a clean result
+    q = [{"package": {"name": n, "ecosystem": "npm"}, "version": "1"} for n in ("a", "b", "c")]
+    asked = []
+    def paged(url, body):
+        asked.append(body["queries"])
+        return {"results": [{"vulns": [{"id": "X-2"}]} if x.get("page_token") == "p2" else
+                            {"vulns": [{"id": "X-1"}], "next_page_token": "p2"} if x["package"]["name"] == "b" else {} for x in body["queries"]]}
+    assert si.osv_ids(paged, q) == [[], ["X-1", "X-2"], []] and len(asked) == 2 and asked[1] == [{**q[1], "page_token": "p2"}], asked
+    try:
+        si.osv_ids(lambda url, body: {"results": [{}, {}]}, q)
+        raise SystemExit("a short answer passed as clean")
+    except ValueError as e:
+        assert "asked about 3 packages and got 2 answers" in str(e)
+    keep = set(si.FOUND_DIST_INFO)
+    try:  # in the scan itself a short answer is UNKNOWN
+        si.FOUND_DIST_INFO.update({("/site", "a", "1"), ("/site", "b", "1")})
+        r = si.check_osv(fetch=lambda url, body=None: {"results": [{}]})
+        assert len(r) == 1 and r[0][3] == "UNKNOWN" and "got 1 answers" in r[0][4], r
+    finally:
+        si.FOUND_DIST_INFO.clear(); si.FOUND_DIST_INFO.update(keep)
+
+
 def test_watch_unchecked():
     """A finding the run couldn't judge is never called fixed: it is held, said once, and settled by a run that could check."""
     import secinspect as si
@@ -1584,6 +1621,7 @@ if __name__ == "__main__":
     test_shown()
     test_mark_new()
     test_watch_unchecked()
+    test_freshness_and_osv_pages()
     test_secret_rows()
     test_setup_changes()
     test_agent_fixes()

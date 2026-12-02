@@ -30,7 +30,7 @@ from datetime import date, datetime, timedelta, timezone
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADVISORIES_JSON = os.path.join(ROOT, "advisories.json")
 sys.path.insert(0, ROOT)
-from secinspect import ADVISORIES, FEED_URL, _dt, new_cves, nums  # noqa: E402
+from secinspect import ADVISORIES, FEED_URL, _dt, new_cves, nums, osv_ids  # noqa: E402
 
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 # ponytail: keyword match on vendor/product; widen this list when a miss shows up
@@ -437,14 +437,13 @@ def agent_feed(watch, fetch=osv_post):
     out = []
     for eco, names in sorted(watch.items()):
         names = sorted(set(names))
-        res = [r for i in range(0, len(names), 500)  # OSV takes at most 1,000 queries in one request
-               for r in fetch(OSV_QUERY, {"queries": [{"package": {"name": n, "ecosystem": eco}} for n in names[i:i + 500]]})["results"]]
-        ids = sorted({v["id"] for r in res for v in r.get("vulns", [])})
+        res = osv_ids(fetch, [{"package": {"name": n, "ecosystem": eco}} for n in names])  # every page; a short answer is an error
+        ids = sorted({i for r in res for i in r})
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # a few hundred small records, one request each
             recs = dict(zip(ids, pool.map(lambda i: fetch(OSV_VULN.format(i)), ids)))
         for n, r in zip(names, res):
             got = {}
-            for i in sorted(v["id"] for v in r.get("vulns", [])):
+            for i in sorted(r):
                 a = feed_advisory(recs[i], n)
                 # PyPA re-issues GitHub's advisories as PYSEC-…: one entry per CVE, GitHub's first since it rates severity
                 if a["ranges"] and (a["id"] not in got or (not got[a["id"]]["severity"] and a["severity"])):
