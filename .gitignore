@@ -9,3 +9,5 @@ __pycache__/
 # EGM design contract and drift reports: local review notes, not published
 EGM.md
 *_DRIFT_REPORT.md
+# Internal next-items review: local notes, not published
+NEXT_ITEMS.md
