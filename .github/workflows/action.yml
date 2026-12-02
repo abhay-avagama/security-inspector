@@ -52,6 +52,35 @@ jobs:
           for want in "LiteLLM" "Deprecated MCP servers"; do
             grep -q "$want.*AFFECTED" "$RUNNER_TEMP/amiaffected.txt" || { echo "no AFFECTED $want finding"; exit 1; }
           done
+      # the pull request gate: a made-up repository whose second commit adds an unpinned MCP server
+      - name: Make a fixture repo with two commits
+        id: pr
+        run: |
+          mkdir -p "$RUNNER_TEMP/pr" && cd "$RUNNER_TEMP/pr" && git init -q .
+          echo '{"mcpServers": {"a": {"command": "npx", "args": ["-y", "one-mcp"]}}}' > .mcp.json
+          git add -A && git -c user.name=t -c user.email=t@example.com commit -qm base
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo '{"mcpServers": {"a": {"command": "npx", "args": ["-y", "one-mcp"]}, "b": {"command": "npx", "args": ["-y", "two-mcp"]}}}' > .mcp.json
+          git add -A && git -c user.name=t -c user.email=t@example.com commit -qm head
+      - name: The gate fails when the change adds a finding
+        id: gate
+        uses: ./
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/pr
+          fail-on: new
+          base: ${{ steps.pr.outputs.base }}
+      - name: Check it failed for the one new finding only
+        run: |
+          test "${{ steps.gate.outcome }}" = "failure" || { echo "expected the gate to fail"; exit 1; }
+          test "$(grep -c 'NEW: ' "$RUNNER_TEMP/amiaffected.txt")" = 1 || { echo "expected one NEW finding"; exit 1; }
+          grep -q 'two-mcp.*NEW: ' "$RUNNER_TEMP/amiaffected.txt" || { echo "the new finding is not two-mcp"; exit 1; }
+      - name: The gate passes when nothing is added
+        uses: ./
+        with:
+          path: ${{ runner.temp }}/pr
+          fail-on: new
+          base: HEAD
       - name: The action on this repo, report only
         uses: ./
         with:

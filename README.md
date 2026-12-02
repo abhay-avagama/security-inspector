@@ -94,13 +94,21 @@ unpinned MCP servers, risky agent skills and `.env` files in agent folders:
 - uses: actions/checkout@v4
 - uses: abhay-avagama/security-inspector@v1
   with:
-    fail-on: affected   # or: review, never
+    fail-on: affected   # or: new, review, never
 ```
+
+To use it as a gate on pull requests, set `fail-on: new`. The action then scans the commit the pull request merges
+into as well, and fails if the pull request adds a finding: a key in a file, an unpinned MCP server, a risky skill,
+a `.env` file where an agent works. What was already in the repository is still listed but doesn't block, so
+you can turn the gate on today and clear the old findings in your own time. AFFECTED findings fail the run either
+way. On a push there is no pull request to compare with; pass `base: ${{ github.event.before }}` or it behaves as `affected`.
+Outside GitHub the same check is two commands: `--files-only --json base.json` on the base, then
+`--files-only --new-since base.json` on the change (exit code 1 if anything is new).
 
 It runs with `--files-only`, so only the repository is judged, not the runner's own Chrome or Node. It uses
 the action's pinned copy of the tool (no `curl | sh`), writes a summary on the run page, and sends nothing
 anywhere. `@v1` moves to each tested release, so new advisories arrive without changing your workflow.
-Inputs: `path` (default `.`), `fail-on`, `docker: true` to also check images built earlier in the job,
+Inputs: `path` (default `.`), `fail-on`, `base`, `docker: true` to also check images built earlier in the job,
 `html` for a report file.
 
 ## AI agent setup

@@ -9,8 +9,11 @@ inputs:
     description: Folder to check
     default: "."
   fail-on:
-    description: "affected (default): fail on AFFECTED findings; review: also fail on REVIEW findings; never: report only"
+    description: "affected (default): fail on AFFECTED findings; new: also fail on REVIEW findings a pull request adds; review: also fail on every REVIEW finding; never: report only"
     default: affected
+  base:
+    description: "With fail-on: new, the commit to compare with. Default: the commit the pull request merges into"
+    default: ""
   docker:
     description: "true to also check Docker images built earlier in the job"
     default: "false"
@@ -26,22 +29,39 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
         DOCKER: ${{ inputs.docker }}
         HTML: ${{ inputs.html }}
+        BASE_SHA: ${{ inputs.base || github.event.pull_request.base.sha }}
       run: |
         set +e
         out="$RUNNER_TEMP/amiaffected.txt"
         args=(--files-only --no-update-check)
         [ "$DOCKER" = "true" ] && args+=(--docker)
         [ -n "$HTML" ] && args+=(--html "$HTML")
+        # fail-on: new, in a pull request: scan the commit it merges into first, in a folder of its own, so only what the
+        # pull request adds is marked NEW. On any other event, or if that commit can't be fetched, it behaves as "affected".
+        if [ "$FAIL_ON" = "new" ] && [ -n "$BASE_SHA" ]; then
+          base="$RUNNER_TEMP/amiaffected-base"
+          if { git -C "$SCAN_PATH" cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git -C "$SCAN_PATH" fetch -q --depth=1 origin "$BASE_SHA"; } && git -C "$SCAN_PATH" worktree add -q --detach "$base" "$BASE_SHA"; then
+            sub="$base/$(git -C "$SCAN_PATH" rev-parse --show-prefix)"  # path may be a folder inside the repository
+            sub="${sub%/}"; mkdir -p "$sub"  # a folder the pull request itself adds: everything in it is new
+            python3 "$GITHUB_ACTION_PATH/secinspect.py" --files-only --no-update-check --json "$RUNNER_TEMP/amiaffected-base.json" "$sub" > /dev/null
+            [ -s "$RUNNER_TEMP/amiaffected-base.json" ] && args+=(--new-since "$RUNNER_TEMP/amiaffected-base.json")
+            git -C "$SCAN_PATH" worktree remove --force "$base"
+          else
+            echo "::warning::Am I affected? could not get the base commit $BASE_SHA, so findings are not compared with it"
+          fi
+        fi
         # the action's own pinned copy of the tool and its data, no curl | sh
         python3 "$GITHUB_ACTION_PATH/secinspect.py" "${args[@]}" "$SCAN_PATH" > "$out"
         code=$?
         cat "$out"
         affected=$(grep -c '  AFFECTED  ' "$out")
         review=$(grep -c '  REVIEW  ' "$out")
+        new=$(grep -cE '  (AFFECTED|REVIEW) +NEW: ' "$out")
         {
           echo "### Am I affected?"
           echo
           echo "**$affected affected, $review to review** in \`$SCAN_PATH\`."
+          [ "$new" -gt 0 ] && echo && echo "**$new new in this pull request**, marked NEW below."
           if [ $((affected + review)) -gt 0 ]; then
             echo; echo '```'; grep -E '  (AFFECTED|REVIEW)  ' "$out" | head -100; echo '```'
           fi

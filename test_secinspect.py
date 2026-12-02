@@ -589,6 +589,42 @@ def test_shown():
     assert len(rows) == 10  # the caller's rows are untouched
 
 
+def test_mark_new():
+    import secinspect as si
+    d = tempfile.mkdtemp()
+    base = os.path.join(d, "base.json")
+    f = lambda where, found, status="REVIEW", item="AI agent: secrets in reach": {"item": item, "where": where, "found": found, "status": status, "note": "n"}
+    json.dump({"root": "/tmp/base", "findings": [f("/tmp/base/a.py", "AWS access key, line 2"), f("/tmp/base/b.py", "GitHub token, line 1"),
+                                                 f("/tmp/base/c.lock", "1.0", "OK", "LiteLLM")]}, open(base, "w"))
+    S = "AI agent: secrets in reach"
+    rows = [(S, "/w/head/a.py", "AWS access key, line 9", "REVIEW", "n"),  # the same key, moved down the file
+            (S, "/w/head/a.py", "Stripe live key, line 3", "REVIEW", "n"),  # another kind in the same file
+            (S, "/w/head/b.py", "GitHub token, line 1 and 1 more", "REVIEW", "n"),  # a second token added
+            (S, "/w/head/sub/a.py", "AWS access key, line 2", "REVIEW", "n"),  # same finding, another file
+            ("LiteLLM", "/w/head/c.lock", "1.107.0", "AFFECTED", "n"),  # was OK
+            ("PHP", "-", "-", "NOT FOUND", "n")]
+    out = si.mark_new(rows, "/w/head", base)
+    assert [r[4].startswith("NEW: ") for r in out] == [False, True, True, True, True, False], out
+    assert [r[:4] for r in out] == [r[:4] for r in rows]
+    sk = si.SKILLS["name"]  # a new copy of a skill is not folded into an old copy's line
+    two = si.shown([(sk, "/h/.claude/skills/t/SKILL.md", "x", "REVIEW", "n"), (sk, "/h/.codex/skills/t/SKILL.md", "x", "REVIEW", "NEW: n")])
+    assert len(two) == 2, two
+    # end to end: the exit code is 1 only when the folder has something the base didn't
+    repo = os.path.join(d, "repo")
+    os.makedirs(repo)
+    mcp = lambda *names: json.dump({"mcpServers": {n: {"command": "npx", "args": ["-y", n]} for n in names}}, open(os.path.join(repo, ".mcp.json"), "w"))
+    scan = lambda *a: subprocess.run([sys.executable, si.__file__, "--files-only", "--no-update-check", *a, repo],
+                                     capture_output=True, text=True)
+    mcp("one-mcp")
+    assert scan("--json", base).returncode == 0
+    r = scan("--new-since", base)
+    assert r.returncode == 0 and "NEW: " not in r.stdout, r.stdout
+    mcp("one-mcp", "two-mcp")
+    r = scan("--new-since", base)
+    assert r.returncode == 1 and r.stdout.count("NEW: ") == 1 and "two-mcp" in r.stdout, r.stdout + r.stderr
+    assert scan().returncode == 0  # without the flag a REVIEW finding never fails the run
+
+
 def test_secret_rows():
     import base64
     import secinspect as si
@@ -1488,6 +1524,7 @@ if __name__ == "__main__":
     test_launch_agent()
     test_old_brew_bundle()
     test_shown()
+    test_mark_new()
     test_secret_rows()
     test_setup_changes()
     test_agent_fixes()

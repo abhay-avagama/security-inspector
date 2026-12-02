@@ -7,6 +7,7 @@ MariaDB, MongoDB, WordPress and more). Stdlib only. Exit code 1 if anything is a
 Usage: python3 secinspect.py [dirs ...] [--docker] [--html report.html] [--no-update-check]
        python3 secinspect.py --files-only DIR  only the files in DIR (lockfiles, MCP configs, skills, .env); for CI
        python3 secinspect.py --watch STATE [--notify URL] [--mail ADDRESS]  for cron: report only what changed
+       python3 secinspect.py --files-only DIR --new-since BASE.json  mark what a change adds (BASE.json: --json from the base)
        python3 secinspect.py --baseline FILE         also report skills, MCP servers and hooks that are new or changed since the last run
        python3 secinspect.py --fix        offer each vendor update, apply only what you approve, log every step
        python3 secinspect.py --verify-log check the --fix audit log hasn't been edited
@@ -463,15 +464,25 @@ def shown(rows):
         m = re.search(r".*/skills[^/]*/(.+)", r[1]) if r[0] == SKILLS["name"] and r[3] == "REVIEW" else None
         if not m:  # ponytail: copies are matched by path under skills/, so a skill kept outside a skills folder stays one line per copy
             out.append(r)
-        elif (m[1], r[2]) in same:
-            same[m[1], r[2]][1] += 1
+        elif (k := (m[1], r[2], r[4].startswith("NEW: "))) in same:  # a copy --new-since marked new doesn't hide behind an old one
+            same[k][1] += 1
         else:
-            same[m[1], r[2]] = [len(out), 0]
+            same[k] = [len(out), 0]
             out.append(r)
     for at, more in same.values():
         if more:
             out[at] = (out[at][0], f"{out[at][1]} and {more} more", *out[at][2:])
     return out + unpinned
+
+
+def mark_new(rows, root, base_file):
+    """--new-since FILE, where FILE is the --json of a scan of the base (the branch a pull request merges into): every
+    AFFECTED or REVIEW row the base didn't have gets "NEW: " before its note. A finding is item + path inside the scanned
+    folder + what was found + status, with line numbers left out so a key that only moved down a file isn't new."""
+    key = lambda item, where, found, status, root: (item, where.replace(root, ""), re.sub(r"line \d+", "line", found), status)
+    base = json.load(open(base_file))
+    had = {key(f["item"], f["where"], f["found"], f["status"], base.get("root") or "\0") for f in base["findings"]}
+    return [(*r[:4], "NEW: " + r[4]) if r[3] in ("AFFECTED", "REVIEW") and key(*r[:4], root) not in had else r for r in rows]
 
 
 def inventory_table(inv):
@@ -3045,6 +3056,9 @@ def main(argv):
                          "machine's programs; for CI, where the runner's own Chrome or Node aren't yours to fix")
     ap.add_argument("--baseline", "--skills-baseline", dest="skills_baseline", metavar="FILE",
                     help="remember every installed skill, MCP server and hook in FILE and report what is new or changed since the last run")
+    ap.add_argument("--new-since", metavar="BASE_JSON",
+                    help="mark findings that the --json file from an earlier scan (say, of the branch a pull request merges "
+                         "into) doesn't have, and exit 1 if any is new; for a pull request gate")
     ap.add_argument("--no-update-check", action="store_true",
                     help="offline: skip the cve.now advisory-freshness check and use only cached vendor notices, "
                          "never downloading them (also $SECINSPECT_NO_UPDATE_CHECK)")
@@ -3127,6 +3141,9 @@ def main(argv):
             print(message)
             notify(message, args.notify, args.mail, args.desktop)
         return 1 if any(r[3] == "AFFECTED" for r in rows) else 0
+    root = os.path.abspath(roots[0])
+    if args.new_since:
+        rows = mark_new(rows, root, os.path.expanduser(args.new_since))
     widths = [max(len(str(r[i])) for r in shown(rows)) for i in range(4)]
     for r in shown(rows):
         print("  ".join(str(c).ljust(w) for c, w in zip(r, widths)), r[4])
@@ -3135,7 +3152,7 @@ def main(argv):
         print("\n" + "\n".join(inventory_table(inventory)))
     if args.json:
         json.dump({"release": release_line(), "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                   "machine": platform.node(), "findings": [dict(zip(("item", "where", "found", "status", "note"), r)) for r in rows],
+                   "machine": platform.node(), "root": root, "findings": [dict(zip(("item", "where", "found", "status", "note"), r)) for r in rows],
                    "agents": inventory}, open(args.json, "w"), indent=1)
         print(f"JSON written to {os.path.abspath(args.json)}", file=sys.stderr)
     print("\n" + release_line(), file=sys.stderr)  # stderr, so the table on stdout stays clean for scripts
@@ -3146,7 +3163,7 @@ def main(argv):
         print(f"Report written to {os.path.abspath(args.html)}", file=sys.stderr)
     if args.fix:
         return run_fix(rows, log_path)
-    return 1 if any(r[3] == "AFFECTED" for r in rows) else 0
+    return 1 if any(r[3] == "AFFECTED" or r[4].startswith("NEW: ") for r in rows) else 0
 
 
 if __name__ == "__main__":
