@@ -61,4 +61,6 @@
   <url><loc>https://amiaffected.now/advisories/pgadmin-4-pip/</loc></url>
   <url><loc>https://amiaffected.now/advisories/electron-apps/</loc></url>
   <url><loc>https://amiaffected.now/advisories/puppeteer-playwright-chromium/</loc></url>
+  <url><loc>https://amiaffected.now/blog/</loc></url>
+  <url><loc>https://amiaffected.now/blog/dependabot-inactive-repositories-december-2026/</loc></url>
 </urlset>
