@@ -483,6 +483,68 @@ def agent_feed_candidates(current, packages):
              "fix": "", "source": "https://osv.dev", "apply": lambda: refresh_agent_feed(packages)}]
 
 
+# Skills ClawHub's own scanner calls malicious. OpenClaw publishes every public ClawHub skill's scan results weekly as a
+# Hugging Face dataset (MIT); each row carries the SKILL.md text, so installed copies are matched by its hash, not by a
+# name anyone can reuse. Only ClawScan "malicious" at "high" confidence is kept: in a read of samples, medium confidence
+# and VirusTotal-only hits were mostly security tools quoting attacks. These are machine verdicts, so the scan says REVIEW.
+# ponytail: streams the whole ~3 GB file when the weekly snapshot changes (and on each run while that PR is unmerged); use the
+# dataset's row filter once its index loads reliably.
+SKILL_SIGNALS = "https://huggingface.co/datasets/OpenClaw/clawhub-security-signals-live/resolve/main/data/latest.jsonl"
+SKILL_MANIFEST = "https://huggingface.co/datasets/OpenClaw/clawhub-security-signals-live/resolve/main/metadata/latest-manifest.json"
+
+
+def skill_md_sha256(text):
+    """The hash secinspect matches on: SKILL.md with its ends trimmed (the export drops a trailing newline)."""
+    return hashlib.sha256((text.decode("utf-8", "replace") if isinstance(text, bytes) else text).strip().encode()).hexdigest()
+
+
+def short(text, n=240):
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0] + "…"
+
+
+def skill_flags(lines):
+    """[[sha256, slug, version, summary]] for rows ClawScan rates malicious with high confidence, one per SKILL.md."""
+    out = {}
+    for line in lines:
+        r = json.loads(line)
+        if r.get("clawscan_verdict") == "malicious" and r.get("clawscan_confidence") == "high" and (r.get("skill_md_content") or "").strip():
+            h = skill_md_sha256(r["skill_md_content"])
+            out[h] = [h, r["skill_slug"], r.get("skill_version") or "", short(r.get("clawscan_summary") or "")]
+    return sorted(out.values(), key=lambda f: (f[1], f[0]))
+
+
+def skill_signal_lines(url=SKILL_SIGNALS):
+    req = urllib.request.Request(url, headers={"User-Agent": "amiaffected-watch"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        for line in r:
+            yield line
+
+
+def refresh_skill_flags(flags, snapshot, path=ADVISORIES_JSON):
+    """Rewrites only the skill_flags block of advisories.json (it sits just before agent_feed)."""
+    text = open(path).read()
+    top = {**json.loads(text)["skill_flags"], "checked": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "snapshot": snapshot}
+    top.pop("skills", None)
+    lines = ",\n".join("      " + json.dumps(f, ensure_ascii=False) for f in flags)
+    block = json.dumps(top, ensure_ascii=False)[:-1] + ', "skills": [\n' + lines + "\n    ]}"
+    start, end = text.index('\n  "skill_flags": '), text.index('\n  "agent_feed": ')
+    with open(path, "w") as fh:
+        fh.write(text[:start] + '\n  "skill_flags": ' + block + "," + text[end:])
+
+
+def skill_flag_candidates(current, flags, snapshot):
+    """A draft PR when ClawHub's malicious verdicts differ from the signed list."""
+    if [f[0] for f in flags] == [f[0] for f in current] or not flags:  # an empty answer is a broken download, not an all-clear
+        return []
+    new, gone = {f[0] for f in flags} - {f[0] for f in current}, {f[0] for f in current} - {f[0] for f in flags}
+    key = hashlib.sha256("".join(sorted(f[0] for f in flags)).encode()).hexdigest()[:8]
+    return [{"cve": f"Skill flags {key}", "title": f"ClawHub malicious skill verdicts changed: {len(new)} new, {len(gone)} gone",
+             "why": "ClawHub's scanner rates SKILL.md files malicious that the signed list doesn't have, or no longer rates some it has.",
+             "detail": "The PR runs `python3 .github/watch.py --refresh-skill-flags`. Skim the new slugs and summaries for anything plainly wrong.",
+             "fix": "", "source": SKILL_SIGNALS, "apply": lambda: refresh_skill_flags(flags, snapshot)}]
+
+
 def eol_apis():
     apis = {}
     for p in ADVISORIES["eol"]["products"]:
@@ -548,7 +610,10 @@ def main(argv):
     ap.add_argument("--days", type=int, default=14, help="how far back to look in CISA KEV")
     ap.add_argument("--refresh-eol", action="store_true", help="rewrite advisories.json's end-of-life dates from endoflife.date")
     ap.add_argument("--refresh-agent-feed", action="store_true", help="rewrite advisories.json's agent_feed from OSV")
+    ap.add_argument("--refresh-skill-flags", action="store_true", help="rewrite advisories.json's skill_flags from ClawHub's dataset")
     args = ap.parse_args(argv)
+    if args.refresh_skill_flags:
+        return refresh_skill_flags(skill_flags(skill_signal_lines()), get(SKILL_MANIFEST)["snapshot_id"])
     if args.refresh_eol:
         return refresh_eol(eol_apis())
     if args.refresh_agent_feed:
@@ -572,6 +637,12 @@ def main(argv):
         cands += agent_feed_candidates(ADVISORIES["agent_feed"]["packages"], agent_feed(with_malicious(ADVISORIES["agent_feed"]["watch"], malicious_listing())))
     except Exception as e:
         print(f"skip agent feed: {e}", file=sys.stderr)
+    try:
+        snapshot = get(SKILL_MANIFEST)["snapshot_id"]
+        if snapshot != ADVISORIES["skill_flags"].get("snapshot"):  # weekly; the big file is read only when it changed
+            cands += skill_flag_candidates(ADVISORIES["skill_flags"]["skills"], skill_flags(skill_signal_lines()), snapshot)
+    except Exception as e:
+        print(f"skip skill flags: {e}", file=sys.stderr)
     checked = {a["name"]: a.get("checked") for a in ADVISORIES["versions"] + ADVISORIES["distro"] + ADVISORIES["packages"]}
     for name, (url, pattern) in VENDOR_FEEDS.items():
         try:

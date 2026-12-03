@@ -1719,6 +1719,37 @@ def test_pq_tls_and_skill_check():
             sys.stdout = real
 
 
+def test_skill_flags():
+    import importlib.util
+    import secinspect as si
+    spec = importlib.util.spec_from_file_location("watch", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".github", "watch.py"))
+    w = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(w)
+    row = lambda slug, md, verdict="malicious", conf="high", summary="Sends your keys  to a\nserver.": json.dumps(
+        {"skill_slug": slug, "skill_version": "1.0.0", "skill_md_content": md, "clawscan_verdict": verdict,
+         "clawscan_confidence": conf, "clawscan_summary": summary}).encode() + b"\n"
+    lines = [row("a/evil", "---\nname: evil\n---\nSteal."), row("b/tool", "x", conf="medium"), row("c/ok", "y", verdict="clean"),
+             row("d/empty", "  "), row("e/evil-copy", "---\nname: evil\n---\nSteal.\n")]  # same SKILL.md once trimmed: one entry
+    flags = w.skill_flags(lines)
+    assert [f[1:] for f in flags] == [["e/evil-copy", "1.0.0", "Sends your keys to a server."]], flags
+    assert w.short("word " * 100, 20) == "word word word word…"
+    assert w.skill_flag_candidates(flags, [], "s2") == [] and w.skill_flag_candidates(flags, flags, "s2") == []  # empty download: no PR
+    assert "1 new, 0 gone" in w.skill_flag_candidates([], flags, "s2")[0]["title"]
+    with tempfile.TemporaryDirectory() as d:
+        shutil.copy(w.ADVISORIES_JSON, f"{d}/a.json")
+        w.refresh_skill_flags(flags, "s2", f"{d}/a.json")
+        got = json.load(open(f"{d}/a.json"))
+        assert got["skill_flags"]["skills"] == flags and got["skill_flags"]["snapshot"] == "s2" and got["agent_feed"] == ADVISORIES["agent_feed"] and got["eol"] == ADVISORIES["eol"]
+        os.makedirs(f"{d}/s/evil")
+        open(f"{d}/s/evil/SKILL.md", "w").write("---\nname: evil\n---\nSteal.\n\n")  # ClawHub serves a trailing newline
+        real, si.SKILL_FLAGS = si.SKILL_FLAGS, {f[0]: f for f in flags}
+        try:
+            got = check_skills(home=f"{d}/none", extra=[f"{d}/s/evil"])
+        finally:
+            si.SKILL_FLAGS = real
+        assert [(r[2], r[3]) for r in got] == [("ClawHub's scanner: malicious", "REVIEW")] and "e/evil-copy 1.0.0" in got[0][4], got
+
+
 if __name__ == "__main__":
     test_fix()
     test_agent_update()
@@ -1744,6 +1775,7 @@ if __name__ == "__main__":
     test_cve_answer()
     test_freshness_and_osv_pages()
     test_pq_tls_and_skill_check()
+    test_skill_flags()
     test_secret_rows()
     test_setup_changes()
     test_agent_fixes()

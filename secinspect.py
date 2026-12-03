@@ -748,6 +748,8 @@ def check_skill_changes(dirs, baseline, inventory=None):
                              else f"first run: recorded {len(setup)} MCP servers and hooks, changes show from the next run")])
 
 
+# ClawHub's malicious verdicts, compiled weekly by the watch job (see skill_flags in .github/watch.py): SHA-256 of SKILL.md -> entry
+SKILL_FLAGS = {f[0]: f for f in ADVISORIES.get("skill_flags", {}).get("skills", [])}
 TEST_DIRS = {"evals", "tests", "test", "fixtures"}  # an installed skill's test data quotes attacks: skipped, except by --skill
 TEST_NOTE = (" (in a test folder, where quoted attack examples are common; it still ships with the skill and can be run)")
 
@@ -758,6 +760,15 @@ def check_skills(home=HOME, extra=(), every_folder=False):
     dirs = skill_dirs(home, extra)
     rows, bad = [], [b.lower() for b in SKILLS["bad_authors"]]
     for d in dirs:
+        try:
+            flag = SKILL_FLAGS.get(hashlib.sha256(open(os.path.join(d, "SKILL.md"), "rb").read(2_000_000)
+                                                  .decode("utf-8", "replace").strip().encode()).hexdigest())
+        except OSError:
+            flag = None
+        if flag:
+            rows.append((name, d, "ClawHub's scanner: malicious", "REVIEW",
+                         f"ClawScan, ClawHub's own scanner, rates this exact SKILL.md malicious with high confidence (published as "
+                         f"{flag[1]} {flag[2]}): {flag[3]} A machine verdict, not a confirmed case: read it, and remove it if that holds"))
         if os.path.basename(d) in SKILLS["bad_names"]:
             rows.append((name, d, "known malicious skill", "AFFECTED", "named in Snyk's ToxicSkills research: remove it and rotate the keys it could reach"))
         for root, subdirs, files in os.walk(d):
