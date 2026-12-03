@@ -2141,8 +2141,33 @@ def linux_hardening(read=run, sshd_config="/etc/ssh/sshd_config", ufw_conf="/etc
     return rows
 
 
+# Post-quantum key exchange in the SSH client: a recorded session can be decrypted later once quantum computers break
+# curve25519/ECDH ("harvest now, decrypt later"). OpenSSH takes the first algorithm in the client's list that the server
+# also has, so post-quantum must come first, not just be present. A Dec 2026 PSA said macOS's /etc/ssh/crypto.conf puts
+# ecdh-sha2-nistp256 first; whatever the cause, ssh -G shows the order ssh will really offer, without connecting.
+# ponytail: reads the defaults and Host * only; a Host block that sets its own KexAlgorithms is not looked at.
+SSH_KEX = "Setting: SSH post-quantum key exchange"
+PQ_KEX = ("mlkem768x25519-sha256", "sntrup761x25519-sha512@openssh.com")  # the fix names only these, if this ssh has them
+
+
+def ssh_kex_rows(read=run):
+    offer = next((ln.split()[1].split(",") for ln in read("ssh", "-G", "pq-check.invalid").splitlines()
+                  if ln.lower().startswith("kexalgorithms ") and len(ln.split()) > 1), None)
+    if not offer:  # no ssh, or not OpenSSH: no row rather than a guess
+        return []
+    pq = lambda a: "mlkem" in a or "sntrup" in a
+    if pq(offer[0]):
+        return [(SSH_KEX, "ssh -G", offer[0], "OK", "")]
+    have = [a for a in PQ_KEX if a in read("ssh", "-Q", "kex").split()]
+    if not have:
+        return [(SSH_KEX, "ssh -G", offer[0], "REVIEW", "this OpenSSH has no post-quantum key exchange (it needs 8.5 or later), "
+                 "so a recorded session could be decrypted later")]
+    return [(SSH_KEX, "~/.ssh/config", offer[0], "REVIEW", f"{offer[0]} comes first, so servers that also have post-quantum "
+             f"key exchange still use it; fix: KexAlgorithms ^{','.join(have)}")]
+
+
 def check_settings(read=run):
-    rows = []
+    rows = ssh_kex_rows(read)
     if sys.platform == "darwin":
         for item, cmd, on_text, why, _ in MAC_SETTINGS:
             out = read(*cmd)
@@ -2290,6 +2315,12 @@ def fix_for(item, where, note=""):
                 'add "permissions": {"deny": ["Read(./.env*)"]} to the project\'s .claude/settings.json, or keep secrets in a secret manager')
     if item == "Setting: automatic security updates" and where in ("unattended-upgrades", "dnf-automatic"):
         return ("Turn on automatic security updates", APT_AUTO if where == "unattended-upgrades" else DNF_AUTO)
+    if item == SSH_KEX:
+        line = note.rpartition("fix: ")[2] if "fix: " in note else ""
+        return ("Put post-quantum key exchange first in SSH", f"add '{line}' at the top of ~/.ssh/config, above any Host line "
+                "(the ^ keeps the other methods as fallbacks)") if line else (
+                "Update OpenSSH to a release with post-quantum key exchange",
+                "Mac: softwareupdate --install --all, or brew install openssh; Linux: update the openssh-client package")
     if item in SETTING_FIX:
         return SETTING_FIX[item]
     if item in OS_NAMES.values():

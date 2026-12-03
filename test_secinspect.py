@@ -504,6 +504,17 @@ def test_eol_settings():
         assert got == {"Setting: FileVault": "REVIEW", "Setting: Gatekeeper": "OK",
                        "Setting: automatic security updates": "REVIEW"}, got  # no csrutil or firewall output: no row
         assert "FileVault" in fix_for("Setting: FileVault", "fdesetup status")[1]
+    kex = lambda first, q: lambda *c: {"-G": f"user x\nkexalgorithms {first}\nport 22\n", "-Q": q}.get(c[1], "")
+    both = "curve25519-sha256\nmlkem768x25519-sha256\nsntrup761x25519-sha512@openssh.com\n"
+    ok, = si.ssh_kex_rows(kex("mlkem768x25519-sha256,curve25519-sha256", both))
+    assert ok[2:4] == ("mlkem768x25519-sha256", "OK"), ok
+    bad, = si.ssh_kex_rows(kex("ecdh-sha2-nistp256,mlkem768x25519-sha256", both))  # present but second: the server picks ecdh
+    assert bad[3] == "REVIEW" and "KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com" in fix_for(*bad[0:2], bad[4])[1], bad
+    old, = si.ssh_kex_rows(kex("curve25519-sha256", "curve25519-sha256\nsntrup761x25519-sha512@openssh.com\n"))  # 8.5-9.8: no mlkem
+    assert fix_for(*old[0:2], old[4])[1].startswith("add 'KexAlgorithms ^sntrup761x25519-sha512@openssh.com'"), old
+    none, = si.ssh_kex_rows(kex("curve25519-sha256", "curve25519-sha256\n"))
+    assert none[3] == "REVIEW" and "Update OpenSSH" in fix_for(*none[0:2], none[4])[0], none
+    assert si.ssh_kex_rows(lambda *c: "") == []  # no ssh: no row
     assert "unattended-upgrades" in fix_for("Setting: automatic security updates", "unattended-upgrades")[1]
     assert "Security Responses" in fix_for("Setting: automatic security updates", "/Library/Preferences/com.apple.SoftwareUpdate")[1]
 
