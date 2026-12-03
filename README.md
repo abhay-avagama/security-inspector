@@ -62,6 +62,7 @@ version-feed technologies, so they aren't tracked this way — refresh them from
 | **End of life** (any CVE, including the next one) | Python, Node.js, PHP, PostgreSQL, GitLab and macOS found above, plus the Linux release in `/etc/os-release` (Ubuntu, Debian, RHEL, AlmaLinux, Rocky). A branch past its end-of-life date is flagged for review even when no CVE applies yet, because it won't get the fix for the next one; a branch ending within 90 days gets a note. Dates come from [endoflife.date](https://endoflife.date), kept in `advisories.json` so they're signed with everything else and nothing is fetched at run time. |
 | **Mac settings** | `fdesetup status` (FileVault), `spctl --status` (Gatekeeper), `csrutil status` (SIP), the application firewall, and the Software Update keys for security responses and system files. Each one that is off is flagged for review with how to turn it on. Also every program listening on a port other machines can reach (`lsof`), leaving out Apple's own. In `--watch`, a new one shows up as NEW. |
 | **SSH post-quantum key exchange** | On Mac and Linux, whether the SSH client offers post-quantum key exchange (ML-KEM or sntrup761) first, read from `ssh -G` without connecting. OpenSSH uses the first method in the client's list that the server also has, so if `curve25519` or `ecdh-sha2-nistp256` comes first, a server that could do post-quantum doesn't, and a recorded session could be decrypted later. The fix keeps the other methods as fallbacks: `KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com` at the top of `~/.ssh/config` (naming only what your ssh has). A `Host` block that sets its own `KexAlgorithms` isn't checked. |
+| **Post-quantum TLS in Node and Python** | On Mac and Linux, the TLS library behind every Node and Python found (`process.versions.openssl`, `ssl.OPENSSL_VERSION`), Apple's developer-tools Python included. OpenSSL 3.5 is the first with ML-KEM in its default groups, so anything older, or LibreSSL before 4, connects with classical X25519 even to servers that support post-quantum, and that traffic can be recorded now and decrypted later. Each is REVIEW with how to move. LibreSSL 4+ and BoringSSL are not judged. |
 | **Linux automatic updates** | `unattended-upgrades` on Debian and Ubuntu, `dnf-automatic` on the RHEL family: flagged for review when security updates wait for someone to install them. |
 | **Linux server hardening** | Whether a firewall is on (ufw's own `ENABLED=yes`, or firewalld / nftables running), Docker ports published on `0.0.0.0` past it (Docker writes its own iptables rules), and in `sshd_config` as sshd reads it (first value wins, `Include` files in place, `Match` blocks left out) password login and `PermitRootLogin yes`. Each one is REVIEW with how to change it. |
 | **Listening on a Linux server** | Every program taking connections from other machines (`ss -ltnp`), sshd left out. A database or a Docker-published port on `0.0.0.0` is the usual surprise. Run as root to see which program owns each port; without it, other users' ports show as "a program run by another user". In `--watch`, a new one shows up as NEW. |
@@ -85,6 +86,24 @@ version-feed technologies, so they aren't tracked this way — refresh them from
 
 With `--docker`, every local image is streamed through `docker save` and the same file checks run
 on each layer (LiteLLM, malware files, lockfiles, CA bundles), without starting a container.
+
+## Check a skill before installing it
+
+Give `--skill` a folder, a GitHub URL (a repo, or a `tree/` or `blob/` link into one), or a claude-code-templates name,
+the same one `npx claude-code-templates --skill` takes:
+
+```
+curl -fsSL https://amiaffected.now/run | sh -s -- --skill creative-design/frontend-design
+curl -fsSL https://amiaffected.now/run | sh -s -- --skill https://github.com/owner/repo/tree/main/skills/name
+```
+
+It runs the same skill checks as a full scan on that skill alone and exits 1 if anything is flagged, 0 if not, and 3
+if there was no skill to check. Nothing of yours is sent. A URL or name is downloaded file by file from GitHub (the
+default branch unless the URL names one) into a new temporary folder, and the tool prints the `cp -R` line that
+installs that exact copy: running the installer afterwards fetches again, and could fetch something different. It
+also runs no installer code, which `npx` would. Links and submodules are not fetched and are listed for you to look
+at. What to know: it uses GitHub's API without a login, which allows 60 folder listings an hour. A clean result means
+nothing obvious, not safe, so read any scripts a skill ships.
 
 ## One advisory
 

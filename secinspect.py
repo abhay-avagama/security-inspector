@@ -8,6 +8,7 @@ Usage: python3 secinspect.py [dirs ...] [--docker] [--html report.html] [--no-up
        python3 secinspect.py --files-only DIR  only the files in DIR (lockfiles, MCP configs, skills, .env); for CI
        python3 secinspect.py --watch STATE [--notify URL] [--mail ADDRESS]  for cron: report only what changed
        python3 secinspect.py --files-only DIR --new-since BASE.json  mark what a change adds (BASE.json: --json from the base)
+       python3 secinspect.py --skill creative-design/frontend-design   scan a skill before installing it (folder, GitHub URL or name)
        python3 secinspect.py --cve CVE-2026-109618   answer for one advisory: affected, not affected, or not covered by this copy
        python3 secinspect.py --baseline FILE         also report skills, MCP servers and hooks that are new or changed since the last run
        python3 secinspect.py --fix        offer each vendor update, apply only what you approve, log every step
@@ -43,6 +44,7 @@ import tempfile
 import textwrap
 import zipfile
 import time
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -769,6 +771,99 @@ def check_skills(home=HOME, extra=()):
         return [(name, "-", "-", "NOT FOUND", "")]
     rows.append((name, f"{len(dirs)} skills checked", "-", "OK", "")) if not rows else None
     return rows
+
+
+# --skill: scan a skill before it is installed. A local folder is read in place; a GitHub URL or a claude-code-templates name
+# (what `npx claude-code-templates --skill` takes) is downloaded file by file through GitHub's contents API into a new
+# temporary folder, which is the copy to install: fetching again could bring different bytes.
+# ponytail: GitHub only, the default branch unless the URL names one, and the unauthenticated API (60 folder listings an hour).
+CTT = ("davila7", "claude-code-templates", "cli-tool/components/skills/")
+GH_URL = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/(tree|blob)/([^/]+)(?:/(.*?))?)?/?$")
+
+
+def skill_source(src):
+    """(owner, repo, ref or None, path in the repo) for a GitHub URL or a claude-code-templates name, else None."""
+    if m := GH_URL.match(src):
+        path = (m[5] or "").strip("/")
+        return m[1], m[2], m[4], os.path.dirname(path) if m[3] == "blob" else path
+    if re.fullmatch(r"[\w-]+/[\w.-]+", src):
+        return CTT[0], CTT[1], None, CTT[2] + src
+    return None
+
+
+def gh_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "amiaffected", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def fetch_skill(owner, repo, ref, path, dest, get=gh_json, raw=None, limits=(300, 20_000_000)):
+    """Copy one folder of a GitHub repo into dest. Returns what was left out (links, submodules, files past the limits)."""
+    skipped, budget, raw = [], {"files": limits[0], "bytes": limits[1]}, raw or fetch
+
+    def walk(path, out):
+        q = f"?ref={urllib.parse.quote(ref)}" if ref else ""
+        items = get(f"https://api.github.com/repos/{owner}/{repo}/contents/{urllib.parse.quote(path)}{q}")
+        if isinstance(items, dict):  # the URL named a file, not a folder
+            items = [items]
+        os.makedirs(out, exist_ok=True)
+        for it in items:
+            name = it.get("name", "")
+            if name in ("", ".", "..") or "/" in name or "\\" in name:  # never write outside dest
+                skipped.append(repr(name))
+            elif it.get("type") == "dir":
+                walk(it["path"], os.path.join(out, name))
+            elif it.get("type") != "file" or not it.get("download_url"):  # a symlink can point anywhere once installed
+                skipped.append(f"{it['path']} ({it.get('type')})")
+            elif budget["files"] < 1 or it.get("size", 0) > budget["bytes"]:
+                skipped.append(f"{it['path']} (over the size limit)")
+            else:
+                data = raw(it["download_url"])
+                budget["files"] -= 1
+                budget["bytes"] -= len(data)
+                with open(os.path.join(out, name), "wb") as f:
+                    f.write(data)
+    walk(path, dest)
+    return skipped
+
+
+def skill_check(src, get=gh_json, raw=None):
+    """--skill: print what the skill checks find in one skill (or a folder of them) and return the exit code."""
+    where = skill_source(src) if not os.path.isdir(src) else None
+    if where:
+        d = os.path.join(tempfile.mkdtemp(prefix="amiaffected-skill-"), os.path.basename(where[3]) or where[1])
+        print(f"Fetching github.com/{where[0]}/{where[1]}/{where[3]} ...", file=sys.stderr)
+        try:
+            skipped = fetch_skill(*where, d, get, raw)
+        except (OSError, ValueError) as e:
+            print(f"couldn't fetch it: {e}", file=sys.stderr)
+            return 3
+    elif os.path.isdir(src):
+        d, skipped = os.path.abspath(src), []
+    else:
+        print(f"{src}: not a folder, a GitHub URL or a claude-code-templates name (category/skill)", file=sys.stderr)
+        return 3
+    dirs = sorted({os.path.dirname(p) for p in glob.glob(os.path.join(d, "**", "SKILL.md"), recursive=True)})
+    if not dirs:
+        print(f"No SKILL.md in {d}: not a skill, or the name is wrong.")
+        return 3
+    rows = check_skills(home=os.path.join(d, ".no-home"), extra=dirs)
+    rows += [(SKILLS["name"], s, "left out", "REVIEW", "a link or submodule isn't fetched; look at it before installing")
+             for s in skipped]
+    flagged = [r for r in rows if r[3] in ("AFFECTED", "REVIEW")]
+    widths = [max(len(str(r[i])) for r in rows) for i in range(4)]
+    for r in rows:
+        print("  ".join(str(c).ljust(w) for c, w in zip(r, widths)), r[4])
+    if any(r[3] == "AFFECTED" for r in rows):
+        print("\nDon't install it.")
+    elif flagged:
+        print("\nRead the flagged files before installing: most flags are a script doing something worth a look, not proof of harm.")
+    else:
+        print("\nNothing obvious found (a clean result is not a guarantee: read any scripts it ships).")
+    if where and not any(r[3] == "AFFECTED" for r in rows):
+        print("This is the copy that was scanned, so install it rather than fetching again:\n" +
+              "\n".join(f"  cp -R {shlex.quote(x)} ~/.claude/skills/" for x in dirs))
+    return 1 if flagged else 0
 
 
 def check_hooks(home=HOME):
@@ -2166,6 +2261,38 @@ def ssh_kex_rows(read=run):
              f"key exchange still use it; fix: KexAlgorithms ^{','.join(have)}")]
 
 
+# Post-quantum TLS on the client side: a server that offers X25519MLKEM768 still falls back to classical X25519 when the
+# program connecting to it can't, and that traffic can be recorded now and decrypted later. OpenSSL 3.5 is the first
+# release with ML-KEM in its default groups, so a Node or Python linked with anything older never offers it.
+# ponytail: Node and Python only, as found by the Node.js and Python checks; LibreSSL 4+ and BoringSSL get no row rather than
+# a guess. Add a runtime here (curl, nginx -V) when someone asks.
+PQ_TLS = "Setting: post-quantum TLS"
+# Apple's /usr/bin/python3 is a stub that asks to install the developer tools when they're missing: run the real ones it points to
+APPLE_PY = (["/Library/Developer/CommandLineTools/usr/bin/python3", "/Applications/Xcode*.app/Contents/Developer/usr/bin/python3"]
+            if sys.platform == "darwin" else ["/usr/bin/python3"])
+PQ_TLS_CMD = {"node": ("-p", "process.versions.openssl"), "python3": ("-c", "import ssl; print(ssl.OPENSSL_VERSION)")}
+
+
+def pq_tls_row(path, out):
+    m = re.search(r"^(?:OpenSSL )?(\d+\.\d+\.\d+)", out.strip()) or re.match(r"LibreSSL ([0-3]\.\d+\.\d+)", out.strip())
+    if not m:  # couldn't run it, or a library we don't judge
+        return []
+    lib = ("LibreSSL " if out.startswith("LibreSSL") else "OpenSSL ") + m[1]
+    ok = lib.startswith("OpenSSL") and nums(m[1]) >= (3, 5)
+    return [(PQ_TLS, path, lib, "OK" if ok else "REVIEW", "" if ok else
+             "can't offer post-quantum key exchange (needs OpenSSL 3.5+), so its connections use classical X25519 even to servers "
+             "that support ML-KEM, and recorded traffic could be decrypted later")]
+
+
+def check_pq_tls(read=run):
+    rows = []
+    for adv in ADVISORIES["versions"]:
+        if adv.get("binary") in PQ_TLS_CMD:
+            for b in binaries(adv["binary"], *adv.get("globs", []), *(APPLE_PY if adv["binary"] == "python3" else [])):
+                rows += pq_tls_row(b, read(b, *PQ_TLS_CMD[adv["binary"]]))
+    return rows
+
+
 def check_settings(read=run):
     rows = ssh_kex_rows(read)
     if sys.platform == "darwin":
@@ -2315,6 +2442,12 @@ def fix_for(item, where, note=""):
                 'add "permissions": {"deny": ["Read(./.env*)"]} to the project\'s .claude/settings.json, or keep secrets in a secret manager')
     if item == "Setting: automatic security updates" and where in ("unattended-upgrades", "dnf-automatic"):
         return ("Turn on automatic security updates", APT_AUTO if where == "unattended-upgrades" else DNF_AUTO)
+    if item == PQ_TLS:
+        if "node" in os.path.basename(w):
+            return ("Move Node to a release built with OpenSSL 3.5+", "nvm install --lts, brew upgrade node, or your installer's "
+                    "current release (node -p process.versions.openssl shows it); remove old versions you no longer use")
+        return ("Move Python to a build linked with OpenSSL 3.5+", "brew upgrade python, or pyenv install a current version (it builds "
+                "against Homebrew's OpenSSL); remove old versions you no longer use. Apple's /usr/bin/python3 updates only with Xcode")
     if item == SSH_KEX:
         line = note.rpartition("fix: ")[2] if "fix: " in note else ""
         return ("Put post-quantum key exchange first in SSH", f"add '{line}' at the top of ~/.ssh/config, above any Host line "
@@ -3189,6 +3322,8 @@ def main(argv):
                     help="remember every installed skill, MCP server and hook in FILE and report what is new or changed since the last run")
     ap.add_argument("--cve", metavar="ID", help="answer for one advisory (a CVE, GHSA or MAL id): affected, not affected, or not "
                                                "covered by this copy; exit code 1, 0 or 3")
+    ap.add_argument("--skill", metavar="SOURCE", help="scan one skill before installing it: a folder, a GitHub URL, or a "
+                    "claude-code-templates name such as creative-design/frontend-design; exit 1 if anything is flagged")
     ap.add_argument("--new-since", metavar="BASE_JSON",
                     help="mark findings that the --json file from an earlier scan (say, of the branch a pull request merges "
                          "into) doesn't have, and exit 1 if any is new; for a pull request gate")
@@ -3211,6 +3346,8 @@ def main(argv):
     log_path = os.path.expanduser(args.audit_log or default_audit_log())
     if WINDOWS and (args.fix or args.install or args.update or args.watch):
         ap.error("on Windows only the scan itself runs: --fix, --install, --update and --watch aren't supported yet")
+    if args.skill:
+        return skill_check(args.skill)
     if args.install:
         return install_agent(agent_dir(), AuditLog(log_path))
     if args.update:
@@ -3271,7 +3408,7 @@ def main(argv):
             rows += os_row(open("/etc/os-release").read())
         except OSError:
             pass
-        rows = apply_eol(rows) + check_settings()
+        rows = apply_eol(rows) + check_settings() + check_pq_tls()
     if args.skills_baseline:
         home = os.path.join(roots[0], ".no-home") if args.files_only else HOME
         rows += check_skill_changes(skill_dirs(home=home, extra=FOUND_SKILL_DIRS), os.path.expanduser(args.skills_baseline),
