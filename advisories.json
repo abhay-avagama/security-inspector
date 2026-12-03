@@ -1,5 +1,5 @@
 {
-  "release": {"script_sha256": "1697fc83337eac61aa45a85b3a6a7bc661223046a4b69a0c00bd04db2797c262", "released": "2026-12-03T13:10:58Z"},
+  "release": {"script_sha256": "621e729f89bd9f8595ce96e42759478ad3c5d0b6932a44d2a5c6e056dcb6496a", "released": "2026-12-03T18:00:13Z"},
   "versions": [
     {
       "name": "PHP",
