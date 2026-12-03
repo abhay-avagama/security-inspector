@@ -748,7 +748,12 @@ def check_skill_changes(dirs, baseline, inventory=None):
                              else f"first run: recorded {len(setup)} MCP servers and hooks, changes show from the next run")])
 
 
-def check_skills(home=HOME, extra=()):
+TEST_DIRS = {"evals", "tests", "test", "fixtures"}  # an installed skill's test data quotes attacks: skipped, except by --skill
+TEST_NOTE = (" (in a test folder, where quoted attack examples are common; it still ships with the skill and can be run)")
+
+
+def check_skills(home=HOME, extra=(), every_folder=False):
+    """every_folder: --skill, before install, where test folders and a committed node_modules ship with the skill and can be run."""
     name = SKILLS["name"]
     dirs = skill_dirs(home, extra)
     rows, bad = [], [b.lower() for b in SKILLS["bad_authors"]]
@@ -756,7 +761,7 @@ def check_skills(home=HOME, extra=()):
         if os.path.basename(d) in SKILLS["bad_names"]:
             rows.append((name, d, "known malicious skill", "AFFECTED", "named in Snyk's ToxicSkills research: remove it and rotate the keys it could reach"))
         for root, subdirs, files in os.walk(d):
-            subdirs[:] = [x for x in subdirs if x not in SKIP and x not in ("evals", "tests", "test", "fixtures")]  # test data quotes attacks
+            subdirs[:] = [x for x in subdirs if x != ".git" and (every_folder or x not in SKIP and x not in TEST_DIRS)]
             for f in files[:500]:
                 p = os.path.join(root, f)
                 try:
@@ -766,7 +771,9 @@ def check_skills(home=HOME, extra=()):
                 low = data.lower()
                 if any(a.encode() in low for a in bad) or any(x.encode() in data for x in SKILLS["bad_strings"]):
                     rows.append((name, p, "known malicious author", "AFFECTED", "matches an author or file Snyk confirmed malicious: remove the skill, rotate keys"))
-                rows += [(name, p, label, "REVIEW", SKILL_NOTES[label]) for label in sorted(skill_file_findings(p, data))]
+                in_test = every_folder and bool(set(os.path.relpath(root, d).split(os.sep)) & TEST_DIRS)
+                rows += [(name, p, label, "REVIEW", SKILL_NOTES[label] + (TEST_NOTE if in_test else ""))
+                         for label in sorted(skill_file_findings(p, data))]
     if not dirs:
         return [(name, "-", "-", "NOT FOUND", "")]
     rows.append((name, f"{len(dirs)} skills checked", "-", "OK", "")) if not rows else None
@@ -847,7 +854,7 @@ def skill_check(src, get=gh_json, raw=None):
     if not dirs:
         print(f"No SKILL.md in {d}: not a skill, or the name is wrong.")
         return 3
-    rows = check_skills(home=os.path.join(d, ".no-home"), extra=dirs)
+    rows = check_skills(home=os.path.join(d, ".no-home"), extra=dirs, every_folder=True)
     rows += [(SKILLS["name"], s, "left out", "REVIEW", "a link or submodule isn't fetched; look at it before installing")
              for s in skipped]
     flagged = [r for r in rows if r[3] in ("AFFECTED", "REVIEW")]

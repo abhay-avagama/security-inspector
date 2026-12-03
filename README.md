@@ -97,7 +97,7 @@ curl -fsSL https://amiaffected.now/run | sh -s -- --skill creative-design/fronte
 curl -fsSL https://amiaffected.now/run | sh -s -- --skill https://github.com/owner/repo/tree/main/skills/name
 ```
 
-It runs the same skill checks as a full scan on that skill alone and exits 1 if anything is flagged, 0 if not, and 3
+It runs the same skill checks as a full scan on that skill alone, in every folder it ships (test folders and a committed `node_modules` included, which the scan of installed skills skips because test data quotes attacks). It exits 1 if anything is flagged, 0 if not, and 3
 if there was no skill to check. Nothing of yours is sent. A URL or name is downloaded file by file from GitHub (the
 default branch unless the URL names one) into a new temporary folder, and the tool prints the `cp -R` line that
 installs that exact copy: running the installer afterwards fetches again, and could fetch something different. It
