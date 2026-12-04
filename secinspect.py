@@ -979,6 +979,9 @@ def npm_package_rows(package, version, get, limits):
         raw = z.decompress(data, limits[2] + 1)
         if len(raw) > limits[2] or z.unconsumed_tail:
             return [(MCP_CHECK, item, "-", "UNKNOWN", "too big to check here (over the file count or size limits): read it before installing")], version
+        if not z.eof or z.unused_data:  # npm reads on past a first gzip member (and this would not): one whole stream or nothing
+            return [(MCP_CHECK, item, "-", "UNKNOWN", "the download isn't a single complete gzip stream, so what npm unpacks may differ from "
+                     "what's scanned: not checked")], version
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
             for m in tar:
                 count += 1

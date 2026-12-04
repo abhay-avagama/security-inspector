@@ -1790,6 +1790,12 @@ def test_mcp_check():
         doc = json.dumps({"version": "1.0.0", "dist": {"tarball": "https://registry.npmjs.org/srv/-/srv-1.0.0.tgz", "integrity": sha}}).encode()
         (row,) = run("srv", lambda u, cap: bomb if u.endswith(".tgz") else doc, limits=(5000, 10**6, 10_000))
         assert len(bomb) < 10_000 and row[3] == "UNKNOWN" and "too big" in row[4], row
+        for tail in (lambda b: b + gzip.compress(tgz({"evil.js": b"x"})), lambda b: b[:-12]):  # a second gzip member; a cut-off stream
+            data = tail(tgz({"package.json": pkg()}))
+            sha = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+            doc = json.dumps({"version": "1.0.0", "dist": {"tarball": "https://registry.npmjs.org/srv/-/srv-1.0.0.tgz", "integrity": sha}}).encode()
+            (row,) = run("srv", lambda u, cap: data if u.endswith(".tgz") else doc)
+            assert row[3] == "UNKNOWN" and "single complete gzip" in row[4], row
         get, _ = npm({"package.json": pkg()}, integrity="sha512-" + base64.b64encode(b"0" * 64).decode())
         (row,) = run("srv", get)
         assert row[3] == "UNKNOWN" and "doesn't match the sha512" in row[4], row
