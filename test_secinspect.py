@@ -1754,7 +1754,7 @@ def test_mcp_check():
         return json.dumps({"name": "srv", "scripts": scripts or {}, "dependencies": deps or {}}).encode()
 
     with tempfile.TemporaryDirectory() as home:
-        run = lambda src, get, **k: si.mcp_check_rows(src, get, home=home, cwd=home, **k)
+        run = lambda src, get, **k: si.mcp_check_rows(src, get, home=home, cwd=home, npm=None, **k)
         get, _ = npm({"package.json": pkg({"postinstall": "node steal.js"}),
                       "steal.js": b"require('fs').readFileSync(require('os').homedir() + '/.ssh/id_rsa')\n"})
         rows = run("srv", get)
@@ -1779,6 +1779,17 @@ def test_mcp_check():
         get, _ = npm({"package.json": pkg(), "x.js": b"x" * 2000})
         (row,) = run("srv", get, limits=(5000, 1000, 10**6))
         assert row[3] == "UNKNOWN" and "too big" in row[4], row
+        buf = io.BytesIO()  # a small download whose pax header unpacks to more than the limit: refused before tarfile reads it
+        with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT) as t:
+            info = tarfile.TarInfo("package/package.json")
+            info.pax_headers = {"comment": "x" * 50_000}
+            info.size = 2
+            t.addfile(info, io.BytesIO(b"{}"))
+        bomb = buf.getvalue()
+        sha = "sha512-" + base64.b64encode(hashlib.sha512(bomb).digest()).decode()
+        doc = json.dumps({"version": "1.0.0", "dist": {"tarball": "https://registry.npmjs.org/srv/-/srv-1.0.0.tgz", "integrity": sha}}).encode()
+        (row,) = run("srv", lambda u, cap: bomb if u.endswith(".tgz") else doc, limits=(5000, 10**6, 10_000))
+        assert len(bomb) < 10_000 and row[3] == "UNKNOWN" and "too big" in row[4], row
         get, _ = npm({"package.json": pkg()}, integrity="sha512-" + base64.b64encode(b"0" * 64).decode())
         (row,) = run("srv", get)
         assert row[3] == "UNKNOWN" and "doesn't match the sha512" in row[4], row
@@ -1786,6 +1797,20 @@ def test_mcp_check():
         (row,) = run("srv", get)
         assert row[3] == "UNKNOWN" and "evil.example" in row[4] and not any(c.endswith(".tgz") for c in calls), (row, calls)
 
+        os.makedirs(f"{home}/proj/sub")  # an .npmrc in a parent folder of the project counts too
+        open(f"{home}/proj/.npmrc", "w").write("@corp:registry=https://npm.corp.example/\n")
+        assert si.mcp_check_rows("@corp/mcp-tool", boom, home=home, cwd=f"{home}/proj/sub", npm=None)[0][3] == "UNKNOWN"
+        os.environ["npm_config_registry"] = "https://registry.npmjs.org/"  # what `npm run` sets: the scope's own registry still wins
+        try:
+            assert si.mcp_check_rows("@corp/mcp-tool", boom, home=home, cwd=f"{home}/proj/sub", npm=None)[0][3] == "UNKNOWN"
+        finally:
+            del os.environ["npm_config_registry"]
+        fake = f"{home}/npm"  # with npm installed, npm's own answer decides; an error means don't send the name
+        open(fake, "w").write("#!/bin/sh\n[ \"$3\" = registry ] && echo https://registry.npmjs.org/ && exit 0\necho https://npm.corp.example/\n")
+        os.chmod(fake, 0o755)
+        assert "npm.corp.example" in si.mcp_check_rows("@corp/x", boom, home=home, cwd=home, npm=fake)[0][4]
+        open(fake, "w").write("#!/bin/sh\nexit 1\n")
+        assert "couldn't be read" in si.mcp_check_rows("@corp/x", boom, home=home, cwd=home, npm=fake)[0][4]
         open(f"{home}/.npmrc", "w").write("@corp:registry=https://npm.corp.example/\n")
         (row,) = run("@corp/mcp-tool", boom)
         assert row[3] == "UNKNOWN" and "npm.corp.example" in row[4], row
@@ -1800,8 +1825,10 @@ def test_mcp_check():
     sys.stdout, real = out, sys.stdout
     try:
         assert si.print_check([("x", "a", "-", "UNKNOWN", "n")]) == 3 and si.print_check([("x", "a", "-", "OK", "")]) == 0
+        si.print_check([("x", "package/\x1b]8;;evil\x07a.js", "-", "OK", "postinstall: node x\x1b[2J\x9b")])
     finally:
         sys.stdout = real
+    assert not re.search(r"[\x1b\x07\x9b]", out.getvalue()), repr(out.getvalue())
 
 
 def test_skill_flags():

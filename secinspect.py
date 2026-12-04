@@ -875,9 +875,10 @@ def skill_rows(src, get=gh_json, raw=None):
 
 def print_check(rows, after=()):
     """Print the rows of a pre-install check (--skill, --mcp) with a verdict; return the exit code: 1 flagged, 3 can't check, 0 clean."""
-    widths = [max(len(str(r[i])) for r in rows) for i in range(4)]
+    rows = [tuple(re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(c)) for c in r) for r in rows]  # a package's file names and scripts are its author's text
+    widths = [max(len(r[i]) for r in rows) for i in range(4)]
     for r in rows:
-        print("  ".join(str(c).ljust(w) for c, w in zip(r, widths)), r[4])
+        print("  ".join(c.ljust(w) for c, w in zip(r, widths)), r[4])
     flagged = any(r[3] in ("AFFECTED", "REVIEW") for r in rows)
     if any(r[3] == "AFFECTED" for r in rows):
         print("\nDon't install it.")
@@ -921,18 +922,39 @@ def mcp_source(src):
     return eco_pkg
 
 
-def private_registry(package, home=HOME, cwd="."):
-    """The registry npm would install this package from, if it isn't the public one; else ""."""
+def private_registry(package, home=HOME, cwd=".", npm=None):
+    """The registry npm would install this package from, if it isn't the public one; else "". Asks npm itself when it's here
+    (it knows every npmrc: global, user, project, env); without npm, reads the files npm would. Any doubt counts as private."""
     scope = package.split("/")[0] + ":registry" if package.startswith("@") else None
-    found = os.environ.get("npm_config_registry") or os.environ.get("NPM_CONFIG_REGISTRY") or ""
-    for p in (os.path.join(home, ".npmrc"), os.path.join(cwd, ".npmrc")):  # the project's file wins, as in npm
-        try:
-            for line in open(p, errors="replace"):
-                k, _, v = (x.strip() for x in line.partition("="))
-                if k == "registry" or k == scope:
-                    found = v
-        except OSError:
-            pass
+    if npm:
+        found = ""
+        for key in ("registry", scope) if scope else ("registry",):
+            try:
+                p = subprocess.run([npm, "config", "get", key], cwd=cwd, capture_output=True, text=True, timeout=15)
+            except (OSError, subprocess.TimeoutExpired):
+                return "npm's settings couldn't be read"
+            v = p.stdout.strip()
+            if p.returncode or not v:
+                return "npm's settings couldn't be read"
+            found = v if v != "undefined" else found
+    else:
+        d, files = os.path.abspath(cwd), []
+        while True:  # ponytail: every .npmrc up the tree, a superset of npm's project root, so a private one is never missed
+            files.insert(0, os.path.join(d, ".npmrc"))
+            d, last = os.path.dirname(d), d
+            if d == last:
+                break
+        conf = {k[len("npm_config_"):]: v for k, v in ((k.lower(), v) for k, v in os.environ.items()) if k.startswith("npm_config_")}
+        for p in [os.environ.get("NPM_CONFIG_USERCONFIG") or os.path.join(home, ".npmrc")] + files:  # later files win; env beats files
+            try:
+                for line in open(p, errors="replace"):
+                    k, _, v = (x.strip() for x in line.partition("="))
+                    if k in ("registry", scope):
+                        conf["file:" + k.lower()] = v
+            except OSError:
+                pass
+        key = scope.lower() if scope else None  # a scope's own registry beats the default one, wherever each is set
+        found = (key and (conf.get(key) or conf.get("file:" + key))) or conf.get("registry") or conf.get("file:registry") or ""
     return "" if not found or found.rstrip("/") + "/" == NPM else found
 
 
@@ -953,7 +975,11 @@ def npm_package_rows(package, version, get, limits):
         return [(MCP_CHECK, item, "-", "UNKNOWN", "the download doesn't match the sha512 npm lists for it: not scanned")], version
     rows, manifest, count, total = [], {}, 0, 0
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        z = zlib.decompressobj(31)  # unpacked here with a cap: tarfile would read a huge pax header into memory before any check
+        raw = z.decompress(data, limits[2] + 1)
+        if len(raw) > limits[2] or z.unconsumed_tail:
+            return [(MCP_CHECK, item, "-", "UNKNOWN", "too big to check here (over the file count or size limits): read it before installing")], version
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
             for m in tar:
                 count += 1
                 total += m.size
@@ -972,7 +998,7 @@ def npm_package_rows(package, version, get, limits):
     except (tarfile.TarError, EOFError, OSError, zlib.error) as e:
         return [(MCP_CHECK, item, "-", "UNKNOWN", f"the package couldn't be unpacked ({e.__class__.__name__}): not scanned")], version
     scripts = manifest.get("scripts") if isinstance(manifest, dict) else None
-    runs = [f"{k}: {scripts[k]}" for k in INSTALL_SCRIPTS if isinstance(scripts, dict) and isinstance(scripts.get(k), str)]
+    runs = [f"{k}: {scripts[k][:120]}" for k in INSTALL_SCRIPTS if isinstance(scripts, dict) and isinstance(scripts.get(k), str)]
     deps = manifest.get("dependencies") if isinstance(manifest, dict) else None
     note = [f"{count} files scanned", f"the package itself only; {len(deps) if isinstance(deps, dict) else 0} dependencies not checked"]
     try:  # the publish date, from the full document; ponytail: skipped when that's large or slow
@@ -989,7 +1015,7 @@ def npm_package_rows(package, version, get, limits):
     return rows + [(MCP_CHECK, item, "-", "OK", "; ".join(note))], version
 
 
-def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 150_000_000)):
+def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 150_000_000), npm=shutil.which("npm")):
     """--mcp: rows for one MCP server package. get(url, cap) -> bytes; it's never called for a feed hit or a private registry."""
     get = get or fetch
     pkg = mcp_source(src)
@@ -1002,7 +1028,7 @@ def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 
         return [hit]
     if eco != "npm":
         return [hit] if hit else [(MCP_CHECK, f"{eco} {package}", version or "-", "OK", "no advisory in the feed; the code wasn't downloaded (npm packages only)")]
-    if reg := private_registry(package, home, cwd):
+    if reg := private_registry(package, home, cwd, npm):
         return [(MCP_CHECK, f"npm {package}", version, "UNKNOWN", f"can't check: it installs from a private registry ({urllib.parse.urlsplit(reg).hostname or reg}), "
                  "and its name isn't sent anywhere else")]
     try:
