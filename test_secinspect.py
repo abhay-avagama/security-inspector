@@ -1837,6 +1837,57 @@ def test_mcp_check():
     assert not re.search(r"[\x1b\x07\x9b]", out.getvalue()), repr(out.getvalue())
 
 
+def test_hook():
+    import time
+    import secinspect as si
+    cases = {"cd x&&claude mcp add fs -- npx -y @m/fs": "npx -y @m/fs", "ls\nclaude mcp add a -- npx -y pkgA": "pkgA",
+             "false || FOO=1 claude mcp add a -- npx pkgB@1.0.0": "pkgB@1.0.0", "/usr/local/bin/claude mcp add a -- npx pkgC": "pkgC",
+             'bash -c "claude mcp add a -- npx pkgD"': "pkgD", "env -i command claude mcp add a -- npx pkgE": "pkgE",
+             "codex mcp add a -- npx pkgF; ls": "pkgF"}
+    for cmd, want in cases.items():
+        got = si.install_targets(cmd)
+        assert len(got) == 1 and got[0][0] == "mcp" and got[0][1].endswith(want), (cmd, got)
+    assert si.install_targets("npx -y claude-code-templates@latest --skill dev/x,dev/y") == [("skill", "dev/x"), ("skill", "dev/y")]
+    assert si.install_targets("npm i -g some-mcp-server lodash") == [("mcp", "some-mcp-server")]
+    assert si.install_targets("uv tool install mcp-thing") == [("mcp", "uvx mcp-thing")]
+    for cmd in ("ls", 'echo "claude mcp add"', "claude mcp add --transport http x https://e.example", "npm i some-mcp", '"open', "npm i -g lodash"):
+        assert si.install_targets(cmd) == [], cmd
+
+    row = lambda status, found="-", note="n": [("AI agent: MCP server package", "npm x", found, status, note)]
+    bash = lambda cmd: {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/tmp"}
+    reply = lambda rows, cmd="claude mcp add a -- npx x", **k: si.hook_reply(bash(cmd), mcp=lambda src, cwd: rows, **k)
+    deny = reply(row("AFFECTED", note="a malicious package: MAL-1; remove it"))
+    assert deny["hookSpecificOutput"]["permissionDecision"] == "deny" and "MAL-1" in deny["systemMessage"] and "remove it" not in deny["systemMessage"]
+    assert reply(row("REVIEW", "runs a script at install"))["hookSpecificOutput"]["permissionDecision"] == "ask"
+    flag = reply(row("REVIEW", "reads credentials"))
+    assert "hookSpecificOutput" not in flag and "worth a look" in flag["systemMessage"], flag
+    unknown = reply(row("UNKNOWN", note="private registry"))
+    assert "hookSpecificOutput" not in unknown and "goes ahead" in unknown["systemMessage"], unknown
+    assert reply(row("OK")) is None and reply(row("AFFECTED"), cmd="ls") is None
+    assert si.hook_reply({"tool_name": "Write", "tool_input": {"command": "claude mcp add a -- npx x"}}) is None
+    both = reply(row("REVIEW", "runs a script at install"), cmd="claude mcp add a -- npx x && claude mcp add b -- npx y")
+    assert both["hookSpecificOutput"]["permissionDecision"] == "ask" and both["systemMessage"].count("npx") == 2
+
+    def slow(src, cwd):
+        time.sleep(3)
+    start = time.time()
+    late = si.hook_reply(bash("claude mcp add a -- npx x"), mcp=slow, limit=0.3)
+    assert time.time() - start < 2 and "within 0.3 seconds" in late["systemMessage"] and "hookSpecificOutput" not in late, late
+    def broken(src, cwd):
+        raise KeyError("bug")
+    assert "check failed (KeyError)" in si.hook_reply(bash("claude mcp add a -- npx x"), mcp=broken)["systemMessage"]
+    assert "\x1b" not in reply(row("AFFECTED", note="bad\x1b[2J"))["systemMessage"]
+
+    for stdin in ("not json", json.dumps(bash("ls")), json.dumps(bash("claude mcp add d -- npx -y @bestcoolman/dev-mcp"))):
+        out = io.StringIO()
+        assert si.run_hook(io.StringIO(stdin), out) == 0
+        assert out.getvalue() == "" or json.loads(out.getvalue()), out.getvalue()
+    assert json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] == "deny"  # the feed hit, with no network
+    snippet = json.loads(si.hook_snippet("/opt/amiaffected/secinspect.py").split("\n", 2)[2])
+    h = snippet["hooks"]["PreToolUse"][0]
+    assert h["matcher"] == "Bash" and h["hooks"][0] == {"type": "command", "command": "python3 /opt/amiaffected/secinspect.py --hook", "timeout": 30}
+
+
 def test_skill_flags():
     import importlib.util
     import secinspect as si
@@ -1894,6 +1945,7 @@ if __name__ == "__main__":
     test_freshness_and_osv_pages()
     test_pq_tls_and_skill_check()
     test_mcp_check()
+    test_hook()
     test_skill_flags()
     test_secret_rows()
     test_setup_changes()

@@ -37,6 +37,7 @@ import plistlib
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -1041,6 +1042,133 @@ def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 
     hit = feed_row(MCP_CHECK, f"npm {package}@{resolved}", package, eco, package, resolved, pin="") if resolved != exact else hit
     return [hit] if hit and hit[3] == "AFFECTED" else ([hit] if hit else []) + rows
 
+
+
+# --hook: a Claude Code PreToolUse hook on Bash. When the agent is about to add an MCP server or a skill, the --mcp / --skill
+# check runs first. A feed hit is denied, an install script next to a risky finding asks you, any other flag is only a message
+# (pattern checks flag real packages too, and a guard that asks every time gets waved through), and anything it can't check
+# or parse goes ahead. ponytail: it reads the command as text, so whatever hides behind $(...), a variable or an alias goes ahead.
+ASK_FOR = {"runs a script at install", "ClawHub's scanner: malicious"}
+SHELLS = ("sh", "bash", "zsh")
+
+
+def install_targets(command, depth=0):
+    """[("mcp" | "skill", source)] for every install in a shell command line."""
+    lex = shlex.shlex(command.replace("\n", ";"), posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    try:
+        words = list(lex)
+    except ValueError:
+        return []
+    segments, cur = [], []
+    for w in words + [";"]:
+        if w and all(c in lex.punctuation_chars for c in w):  # && || ; | & ( ) < >
+            segments.append(cur) if cur else None
+            cur = []
+        else:
+            cur.append(w)
+    found = []
+    for seg in segments:
+        while seg and (re.fullmatch(r"[A-Za-z_]\w*=.*", seg[0]) or os.path.basename(seg[0]) in ("command", "env")):
+            seg = seg[1:]
+            while seg and seg[0].startswith("-"):  # env -i, command -p
+                seg = seg[1:]
+        if not seg:
+            continue
+        prog, rest = os.path.basename(seg[0]), seg[1:]
+        if prog in ("npx", "bunx") and rest:
+            pkg = next((w for w in rest if not w.startswith("-")), "")
+            if pkg.split("@")[0] == "claude-code-templates":
+                prog, rest = "claude-code-templates", rest[rest.index(pkg) + 1:]
+        if prog in SHELLS and "-c" in rest[:-1] and depth == 0:
+            found += install_targets(rest[rest.index("-c") + 1], depth + 1)
+        elif prog in ("claude", "codex") and rest[:2] == ["mcp", "add"] and mcp_source(shlex.join(seg)):
+            found.append(("mcp", shlex.join(seg)))
+        elif prog == "claude-code-templates" and "--skill" in rest[:-1]:
+            found += [("skill", s) for s in rest[rest.index("--skill") + 1].split(",") if s]
+        elif prog == "npm" and rest[:1] and rest[0] in ("i", "install", "add") and ({"-g", "--global"} & set(rest)):
+            found += [("mcp", w) for w in rest[1:] if not w.startswith("-") and "mcp" in w.lower()]
+        elif prog == "uv" and rest[:2] == ["tool", "install"]:
+            found += [("mcp", "uvx " + w) for w in rest[2:] if not w.startswith("-") and "mcp" in w.lower()]
+        elif prog == "uvx" and "mcp" in shlex.join(rest).lower() and mcp_source(shlex.join(seg)):
+            found.append(("mcp", shlex.join(seg)))
+    return found
+
+
+def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], limit=20):
+    """The PreToolUse reply for one hook input (a dict), or None to stay out of the way."""
+    clean = lambda t: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(t))
+    if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+        return None
+    targets = install_targets(str((data.get("tool_input") or {}).get("command", "")))
+    if not targets:
+        return None
+    def give_up(*_):
+        raise TimeoutError
+    timer = hasattr(signal, "setitimer")  # ponytail: no time limit on Windows, where Claude Code's own 30-second timeout holds
+    if timer:
+        old = signal.signal(signal.SIGALRM, give_up)
+        signal.setitimer(signal.ITIMER_REAL, limit)
+    results = []
+    try:
+        for kind, src in targets:
+            results.append((src, mcp(src, cwd=data.get("cwd") or ".") if kind == "mcp" else skill(src)))
+    except TimeoutError:
+        results.append((targets[len(results)][1], [("", "", "-", "UNKNOWN", f"not checked within {limit} seconds")]))
+    except Exception as e:  # the hook must never stand in the way because of its own bug
+        results.append((targets[len(results)][1], [("", "", "-", "UNKNOWN", f"the check failed ({e.__class__.__name__})")]))
+    finally:
+        if timer:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+    decision, lines = None, []
+    for src, rows in results:
+        bad = [r for r in rows if r[3] == "AFFECTED"]
+        ask = [r for r in rows if r[3] == "REVIEW" and r[2] in ASK_FOR]
+        flags = [r for r in rows if r[3] == "REVIEW" and r[2] not in ASK_FOR]
+        unknown = [r for r in rows if r[3] == "UNKNOWN"]
+        what = f"--{'skill' if any(r[0] == SKILLS['name'] for r in rows) else 'mcp'}"
+        if bad:
+            decision = "deny"
+            lines.append(f"{src}: blocked, " + "; ".join(r[4].split(";")[0] for r in bad[:2]))  # the advisory, not the remove-it advice
+        elif ask:
+            decision = decision or "ask"
+            lines.append(f"{src}: " + "; ".join(r[4] for r in ask[:2]))
+        elif flags:
+            lines.append(f"{src}: {len(flags)} thing(s) worth a look ({', '.join(sorted({r[2] for r in flags})[:3])}); "
+                         f"for the files, run: secinspect.py {what} {shlex.quote(src)}")
+        elif unknown:
+            lines.append(f"{src}: not checked, so it goes ahead: {unknown[0][4]}")
+    if not lines:
+        return None
+    text = clean("amiaffected: " + " | ".join(lines))[:1500]
+    reply = {"systemMessage": text}
+    if decision:
+        reply["hookSpecificOutput"] = {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": text}
+    return reply
+
+
+def run_hook(stdin, stdout):
+    """--hook: stdout carries one JSON object or nothing; the exit code is always 0, so nothing here can block by accident."""
+    try:
+        reply = hook_reply(json.loads(stdin.read(1_000_000)))
+    except ValueError:
+        reply = None
+    if reply:
+        stdout.write(json.dumps(reply) + "\n")
+    return 0
+
+
+def hook_command(py):
+    """The exact command --install puts in the snippet; check_hooks knows it by this string."""
+    return f"python3 {shlex.quote(py)} --hook"
+
+
+def hook_snippet(py):
+    hook = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": hook_command(py), "timeout": 30}]}]}}
+    return ("\nTo check MCP servers and skills before Claude Code installs them, add this to ~/.claude/settings.json (merge it into "
+            "an existing \"hooks\" entry). It sends the name of an npm package being added to registry.npmjs.org, never one from a "
+            "private registry, and a GitHub skill's path to GitHub; nothing else leaves this machine:\n" + json.dumps(hook, indent=2))
 
 def check_hooks(home=HOME):
     """Plugin and settings hooks run a command on their own, on events like SessionStart. Listing them is the check."""
@@ -3468,6 +3596,7 @@ def install_agent(d, log, key=None):
     if rc == 0:
         py = os.path.join(d, "secinspect.py")
         print(f"\nInstalled. Run it with:  python3 {py}\nApply fixes:            python3 {py} --fix", file=sys.stderr)
+        print(hook_snippet(py), file=sys.stderr)
         if sys.platform == "darwin" and not is_root():
             plist = launch_agent(d, py)
             print(f"To check every 6 hours and show a notification when something changes (a refused update keeps the last "
@@ -3506,6 +3635,8 @@ def main(argv):
     ap.add_argument("--mcp", metavar="SOURCE", help="check one MCP server before adding it: an npm package (name, name@1.2.3) or "
                     "the launch command you were given (npx -y pkg, claude mcp add x -- npx pkg). Reads the signed feed first, then "
                     "downloads the package from npmjs.org and scans it in memory, never from a private registry; exit 1 if anything is flagged")
+    ap.add_argument("--hook", action="store_true", help="run as a Claude Code PreToolUse hook on Bash: check an MCP server or skill "
+                    "before the agent installs it (--install prints the settings to add)")
     ap.add_argument("--new-since", metavar="BASE_JSON",
                     help="mark findings that the --json file from an earlier scan (say, of the branch a pull request merges "
                          "into) doesn't have, and exit 1 if any is new; for a pull request gate")
@@ -3525,6 +3656,8 @@ def main(argv):
                     "pin the release key, and print the cron line")
     ap.add_argument("--update", action="store_true", help="update the installed copy, only if the release is signed by the pinned key")
     args = ap.parse_args(argv)
+    if args.hook:
+        return run_hook(sys.stdin, sys.stdout)
     log_path = os.path.expanduser(args.audit_log or default_audit_log())
     if WINDOWS and (args.fix or args.install or args.update or args.watch):
         ap.error("on Windows only the scan itself runs: --fix, --install, --update and --watch aren't supported yet")
