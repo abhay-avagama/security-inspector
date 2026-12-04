@@ -9,6 +9,8 @@ Usage: python3 secinspect.py [dirs ...] [--docker] [--html report.html] [--no-up
        python3 secinspect.py --watch STATE [--notify URL] [--mail ADDRESS]  for cron: report only what changed
        python3 secinspect.py --files-only DIR --new-since BASE.json  mark what a change adds (BASE.json: --json from the base)
        python3 secinspect.py --skill creative-design/frontend-design   scan a skill before installing it (folder, GitHub URL or name)
+       python3 secinspect.py --mcp @scope/name@1.2.3   check an MCP server's npm package before adding it (or paste the launch command)
+       python3 secinspect.py --hook       Claude Code PreToolUse hook: check MCP servers and skills before the agent installs them
        python3 secinspect.py --cve CVE-2026-109618   answer for one advisory: affected, not affected, or not covered by this copy
        python3 secinspect.py --baseline FILE         also report skills, MCP servers and hooks that are new or changed since the last run
        python3 secinspect.py --fix        offer each vendor update, apply only what you approve, log every step

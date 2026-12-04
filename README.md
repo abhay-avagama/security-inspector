@@ -105,6 +105,58 @@ also runs no installer code, which `npx` would. Links and submodules are not fet
 at. What to know: it uses GitHub's API without a login, which allows 60 folder listings an hour. A clean result means
 nothing obvious, not safe, so read any scripts a skill ships.
 
+## Check an MCP server before adding it
+
+Give `--mcp` an npm package (`name`, `@scope/name`, `name@1.2.3`) or the launch command you were about to paste:
+
+```
+curl -fsSL https://amiaffected.now/run | sh -s -- --mcp @modelcontextprotocol/server-filesystem
+curl -fsSL https://amiaffected.now/run | sh -s -- --mcp "claude mcp add fs -- npx -y @modelcontextprotocol/server-filesystem"
+```
+
+First it matches the package against the signed advisory list, on your machine: a malicious or vulnerable release is
+AFFECTED and nothing is fetched. If npm on this machine (or an `.npmrc` here, in a parent folder or in your home,
+or an `npm_config_registry` variable) points the package or its scope at a private registry, it stops there and says it
+can't check, so a private package name is never sent to the public registry. Otherwise it reads the release from
+`registry.npmjs.org`, refuses a tarball hosted anywhere else, checks it against the registry's sha512, and scans it in
+memory, never on disk, with the same checks as a skill: credential reads, downloads piped to a shell, download-and-run,
+hidden code. An install script (`preinstall`, `install`, `postinstall`) is listed as a note, and is REVIEW only when the
+same package also has one of those findings. A release published in the last 7 days is noted too. It exits 1 if anything
+is flagged, 3 if it couldn't check, 0 if not.
+
+What to know: it checks the package itself, not its dependencies (the row says how many there are). A PyPI package gets the
+advisory list only, not a download. Ranges like `^1.2` aren't resolved, so give a version, a tag or nothing (`latest`).
+The package name goes to npmjs.org; nothing else leaves the machine. A clean result means nothing obvious, not safe.
+
+## Guard what Claude Code installs (`--hook`)
+
+`--hook` runs as a Claude Code `PreToolUse` hook on Bash. When the agent is about to run `claude mcp add`,
+`claude mcp add-json`, `codex mcp add`, `npx claude-code-templates --skill`, `npm i -g`, `uv tool install` or `uvx`
+of something named like an MCP server, it checks the package (with `--mcp`) or the skill (with `--skill`) first:
+
+| Result | What Claude Code does |
+|---|---|
+| On the advisory list (malicious or vulnerable) | the command is blocked, and you see why |
+| An install script beside a risky finding, a skill ClawHub's scanner calls malicious, or a `sudo` / `env` with options it can't read | Claude Code asks you |
+| Anything else flagged | a message with the `--mcp` / `--skill` line to see the files; the command runs |
+| Couldn't check (private registry, offline, 20 seconds up) | a message saying so; the command runs |
+| Nothing found, or not an install | nothing |
+
+`--install` prints the settings snippet with the installed path. Add it to `~/.claude/settings.json`, merged into any
+`hooks` you already have:
+
+```json
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 /opt/amiaffected/secinspect.py --hook", "timeout": 30}]}]}}
+```
+
+The advisory list is checked on your machine before anything is fetched. The name of an npm package being added goes
+to npmjs.org (never one from a private registry) and a GitHub skill's path goes to GitHub; nothing else leaves the
+machine. The full scan reports this exact hook line as ours (OK); anything added to it is reviewed like any other hook.
+
+What to know: it reads the command as text. It is not a sandbox. `eval`, a package name in a variable, an alias or a
+script that runs the install get past it, and so does `npx claude-code-templates --mcp`. It does not see installs you
+type yourself. Aikido Safe Chain and Socket Firewall cover every `npm` / `npx` install if you want that.
+
 ## One advisory
 
 To ask about a single advisory, pass its id (a CVE, or a GHSA or MAL id from the MCP list):
@@ -190,6 +242,14 @@ that takes the signed update and runs `--watch --desktop` every 6 hours; `--desk
 notification (`notify-send` on Linux desktops). It isn't started for you: `--install` prints the
 `launchctl bootstrap` line to start it and the `bootout` line to stop it. Give Python Full Disk Access in
 System Settings > Privacy & Security, or a background run can't read Documents, Desktop or Downloads.
+
+A second LaunchAgent, `now.amiaffected.watch.agents`, checks only the AI agent setup every 15 minutes: MCP servers,
+skills, hooks, agent permissions and the installed Claude Code and Codex, against the signed list already on disk. It
+fetches nothing, keeps its own `agent-watch.json` and `agent-baseline.json` so the 6-hour job's comparison isn't
+disturbed, and a quiet run shows nothing. It reads the agent configs in your home folder (`~/.claude.json` holds Claude
+Code's user and local servers) but doesn't walk your projects, so a project's `.mcp.json` waits for the 6-hour run. A
+change both jobs see is reported by each, once. `--install` prints both `launchctl` lines; on Linux it prints a
+`*/15` cron line for the same check.
 
 With `--baseline FILE` next to `--watch` (the lines `--install` prints and the Mac LaunchAgent both have it), a
 change in your agent setup is reported too, once, when it appears: `CHANGED  ~/.cursor/mcp.json: new MCP server: x
@@ -437,6 +497,8 @@ On Windows the tool checks your AI agent setup and the files in your home folder
 - Perl `Mozilla::CA`, Go binaries with embedded roots
 - Docker layers compressed with zstd, and files deleted in a later layer are still reported
 - GitLab installs on other machines
+- `--hook`: installs hidden behind `eval`, variables, aliases or scripts, `npx claude-code-templates --mcp`, and anything the agent doesn't run through Bash
+- `--mcp`: an MCP server's dependencies, and PyPI packages beyond the advisory list
 - On Windows: everything outside the AI agent and file checks (see Windows above). The certificate store check there has only been run on GitHub's Windows machines
 - Server checks: other distros (Fedora, Arch, Alpine, SUSE) and software in Docker containers
 - Rocky Linux builds are assumed to match RHEL's; AlmaLinux sometimes ships an earlier fixed build
