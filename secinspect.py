@@ -457,7 +457,7 @@ def agent_inventory(rows, home=HOME):
                     "status": worst(mine), "findings": sorted({f"{r[2]}: {r[4]}" for r in mine})})
     for item, kind in (("AI agent: hooks", "hook"), ("AI agent: permissions", "permission")):
         inv += [{"kind": kind, "name": r[2], "where": r[1], "runs": "runs on its own" if kind == "hook" else "setting",
-                 "status": r[3], "findings": [r[4]]} for r in rows if r[0] == item and r[3] == "REVIEW"]
+                 "status": r[3], "findings": [r[4]]} for r in rows if r[0] == item and (r[3] == "REVIEW" or kind == "hook" and r[3] == "OK")]
     return inv
 
 
@@ -1173,6 +1173,7 @@ def hook_snippet(py):
 def check_hooks(home=HOME):
     """Plugin and settings hooks run a command on their own, on events like SessionStart. Listing them is the check."""
     name, rows = "AI agent: hooks", []
+    ours = {hook_command(os.path.join(d, "secinspect.py")) for d in ("/opt/amiaffected", os.path.join(home, ".local", "share", "amiaffected"))}
     paths = glob.glob(os.path.join(home, ".claude", "plugins", "cache", "**", "hooks.json"), recursive=True) + \
         [os.path.join(home, ".claude", "settings.json")]
     for p in sorted(set(paths)):
@@ -1184,7 +1185,9 @@ def check_hooks(home=HOME):
         for event, groups in (hooks.items() if isinstance(hooks, dict) else []):
             for h in (x for g in groups if isinstance(g, dict) for x in g.get("hooks", []) if isinstance(x, dict)):
                 c = str(h.get("command") or "").strip()
-                if c:
+                if c in ours:  # the exact --install snippet; one character more and it's listed like any other hook
+                    rows.append((name, p, "amiaffected --hook", "OK", f"the install guard --install prints, on {event}"))
+                elif c:
                     first = c[1:].split(c[0], 1)[0] if c[0] in "\"'" else c.split()[0]  # quoted paths have spaces
                     label = os.path.basename(first) if first not in ("[", "test", "if", "sh", "bash", "zsh", "node", "python", "python3", "npx") else c[:50]
                     cmds.setdefault(label, set()).add(event)

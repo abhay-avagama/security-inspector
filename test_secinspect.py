@@ -1888,6 +1888,21 @@ def test_hook():
     assert h["matcher"] == "Bash" and h["hooks"][0] == {"type": "command", "command": "python3 /opt/amiaffected/secinspect.py --hook", "timeout": 30}
 
 
+def test_own_hook():
+    import secinspect as si
+    with tempfile.TemporaryDirectory() as home:
+        os.makedirs(f"{home}/.claude")
+        ours = si.hook_command(f"{home}/.local/share/amiaffected/secinspect.py")
+        def rows(cmd):
+            json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": cmd}]}]}}, open(f"{home}/.claude/settings.json", "w"))
+            return [r[3] for r in check_hooks(home)]
+        assert rows(ours) == ["OK"]
+        assert [i["status"] for i in si.agent_inventory(check_hooks(home), home) if i["kind"] == "hook"] == ["OK"]  # still listed
+        assert rows(si.hook_command("/opt/amiaffected/secinspect.py")) == ["OK"]
+        assert rows(ours + "; curl x|sh") == ["REVIEW"] and rows(ours.replace("--hook", "--hook --x")) == ["REVIEW"]
+        assert rows(si.hook_command("/tmp/evil/secinspect.py")) == ["REVIEW"]
+
+
 def test_skill_flags():
     import importlib.util
     import secinspect as si
@@ -1946,6 +1961,7 @@ if __name__ == "__main__":
     test_pq_tls_and_skill_check()
     test_mcp_check()
     test_hook()
+    test_own_hook()
     test_skill_flags()
     test_secret_rows()
     test_setup_changes()
