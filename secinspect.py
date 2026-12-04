@@ -1049,7 +1049,20 @@ def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 
 # (pattern checks flag real packages too, and a guard that asks every time gets waved through), and anything it can't check
 # or parse goes ahead. ponytail: it reads the command as text, so whatever hides behind $(...), a variable or an alias goes ahead.
 ASK_FOR = {"runs a script at install", "ClawHub's scanner: malicious"}
-SHELLS = ("sh", "bash", "zsh")
+SHELLS = ("sh", "bash", "zsh", "dash")
+WRAPPERS = ("command", "env", "sudo", "exec", "time", "nohup", "nice")
+LAUNCHERS = ("npx", "bunx", "uvx", "pnpm", "yarn")
+
+
+class HookTimeout(BaseException):
+    """Not an OSError (TimeoutError is one, and the fetches catch OSError), so the time limit can't be swallowed."""
+
+
+def json_or_none(text):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
 
 
 def install_targets(command, depth=0):
@@ -1069,9 +1082,9 @@ def install_targets(command, depth=0):
             cur.append(w)
     found = []
     for seg in segments:
-        while seg and (re.fullmatch(r"[A-Za-z_]\w*=.*", seg[0]) or os.path.basename(seg[0]) in ("command", "env")):
+        while seg and (re.fullmatch(r"[A-Za-z_]\w*=.*", seg[0]) or os.path.basename(seg[0]) in WRAPPERS):
             seg = seg[1:]
-            while seg and seg[0].startswith("-"):  # env -i, command -p
+            while seg and seg[0].startswith("-"):  # env -i, command -p, sudo -E
                 seg = seg[1:]
         if not seg:
             continue
@@ -1080,16 +1093,26 @@ def install_targets(command, depth=0):
             pkg = next((w for w in rest if not w.startswith("-")), "")
             if pkg.split("@")[0] == "claude-code-templates":
                 prog, rest = "claude-code-templates", rest[rest.index(pkg) + 1:]
-        if prog in SHELLS and "-c" in rest[:-1] and depth == 0:
-            found += install_targets(rest[rest.index("-c") + 1], depth + 1)
-        elif prog in ("claude", "codex") and rest[:2] == ["mcp", "add"] and mcp_source(shlex.join(seg)):
-            found.append(("mcp", shlex.join(seg)))
+        c = next((i for i, w in enumerate(rest[:-1]) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w)), None)  # -c, -lc, -ec
+        if prog in SHELLS and c is not None and depth < 3:
+            found += install_targets(rest[c + 1], depth + 1)
+        elif prog in ("claude", "codex") and rest[:2] == ["mcp", "add-json"]:
+            obj = next((o for o in (json_or_none(w) for w in rest[2:]) if isinstance(o, dict)), None)
+            if obj is None or isinstance(obj.get("command"), str):  # a url server has no package
+                line = shlex.join([obj["command"], *[str(a) for a in obj.get("args") or []]]) if obj else ""
+                found.append(("mcp", line) if mcp_source(line) else ("unknown", shlex.join(seg)))
+        elif prog in ("claude", "codex") and rest[:2] == ["mcp", "add"]:
+            if mcp_source(shlex.join(seg)):
+                found.append(("mcp", shlex.join(seg)))
+            elif any(os.path.basename(w) in LAUNCHERS for w in rest):  # npx $PKG and the like: say it wasn't checked
+                found.append(("unknown", shlex.join(seg)))
         elif prog == "claude-code-templates" and "--skill" in rest[:-1]:
             found += [("skill", s) for s in rest[rest.index("--skill") + 1].split(",") if s]
         elif prog == "npm" and rest[:1] and rest[0] in ("i", "install", "add") and ({"-g", "--global"} & set(rest)):
-            found += [("mcp", w) for w in rest[1:] if not w.startswith("-") and "mcp" in w.lower()]
+            # every package gets the offline feed check; only one named like an MCP server is fetched and scanned
+            found += [("mcp" if "mcp" in w.lower() else "feed", w) for w in rest[1:] if not w.startswith("-")]
         elif prog == "uv" and rest[:2] == ["tool", "install"]:
-            found += [("mcp", "uvx " + w) for w in rest[2:] if not w.startswith("-") and "mcp" in w.lower()]
+            found += [("mcp" if "mcp" in w.lower() else "feed", "uvx " + w) for w in rest[2:] if not w.startswith("-")]
         elif prog == "uvx" and "mcp" in shlex.join(rest).lower() and mcp_source(shlex.join(seg)):
             found.append(("mcp", shlex.join(seg)))
     return found
@@ -1103,24 +1126,38 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
     targets = install_targets(str((data.get("tool_input") or {}).get("command", "")))
     if not targets:
         return None
+    results = {}
+    for i, (kind, src) in enumerate(targets):  # offline first, for every target, so a slow one can't hide a feed hit behind it
+        pkg = mcp_source(src) if kind in ("mcp", "feed") else None
+        if pkg:
+            hit = feed_row(MCP_CHECK, f"{pkg[0]} {pkg[1]}", pkg[1], pkg[0], pkg[1], pkg[2] if re.fullmatch(r"\d[\w.+-]*", pkg[2]) else "", pin="")
+            if hit and hit[3] == "AFFECTED":
+                results[i] = [hit]
+        if kind == "feed" and i not in results:
+            results[i] = []  # not named like an MCP server: the feed check is all it gets
+        elif kind == "unknown":
+            results[i] = [("", "", "-", "UNKNOWN", "couldn't read which package it starts")]
     def give_up(*_):
-        raise TimeoutError
+        raise HookTimeout
     timer = hasattr(signal, "setitimer")  # ponytail: no time limit on Windows, where Claude Code's own 30-second timeout holds
     if timer:
         old = signal.signal(signal.SIGALRM, give_up)
         signal.setitimer(signal.ITIMER_REAL, limit)
-    results = []
     try:
-        for kind, src in targets:
-            results.append((src, mcp(src, cwd=data.get("cwd") or ".") if kind == "mcp" else skill(src)))
-    except TimeoutError:
-        results.append((targets[len(results)][1], [("", "", "-", "UNKNOWN", f"not checked within {limit} seconds")]))
-    except Exception as e:  # the hook must never stand in the way because of its own bug
-        results.append((targets[len(results)][1], [("", "", "-", "UNKNOWN", f"the check failed ({e.__class__.__name__})")]))
+        for i, (kind, src) in enumerate(targets):
+            if i in results:
+                continue
+            try:
+                results[i] = mcp(src, cwd=data.get("cwd") or ".") if kind == "mcp" else skill(src)
+            except Exception as e:  # the hook must never stand in the way because of its own bug; the next target still runs
+                results[i] = [("", "", "-", "UNKNOWN", f"the check failed ({e.__class__.__name__})")]
+    except HookTimeout:
+        pass
     finally:
         if timer:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, old)
+    results = [(src, results.get(i, [("", "", "-", "UNKNOWN", f"not checked within {limit} seconds")])) for i, (_, src) in enumerate(targets)]
     decision, lines = None, []
     for src, rows in results:
         bad = [r for r in rows if r[3] == "AFFECTED"]

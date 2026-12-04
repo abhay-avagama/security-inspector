@@ -1848,9 +1848,15 @@ def test_hook():
         got = si.install_targets(cmd)
         assert len(got) == 1 and got[0][0] == "mcp" and got[0][1].endswith(want), (cmd, got)
     assert si.install_targets("npx -y claude-code-templates@latest --skill dev/x,dev/y") == [("skill", "dev/x"), ("skill", "dev/y")]
-    assert si.install_targets("npm i -g some-mcp-server lodash") == [("mcp", "some-mcp-server")]
+    assert si.install_targets("npm i -g some-mcp-server lodash") == [("mcp", "some-mcp-server"), ("feed", "lodash")]
     assert si.install_targets("uv tool install mcp-thing") == [("mcp", "uvx mcp-thing")]
-    for cmd in ("ls", 'echo "claude mcp add"', "claude mcp add --transport http x https://e.example", "npm i some-mcp", '"open', "npm i -g lodash"):
+    for cmd in ("sudo -E claude mcp add a -- npx pkgG", "nohup claude mcp add a -- npx pkgG", "bash -lc 'claude mcp add a -- npx pkgG'",
+                "sh -c \"bash -c 'claude mcp add a -- npx pkgG'\"", """claude mcp add-json a '{"command":"npx","args":["-y","pkgG"]}'"""):
+        got = si.install_targets(cmd)
+        assert len(got) == 1 and got[0][0] == "mcp" and got[0][1].endswith("pkgG"), (cmd, got)
+    assert si.install_targets("claude mcp add a -- npx -y $PKG")[0][0] == "unknown"  # an install it can't read is said, not dropped
+    assert si.install_targets("""claude mcp add-json a '{"type":"http","url":"https://e.example"}'""") == []
+    for cmd in ("ls", 'echo "claude mcp add"', "claude mcp add --transport http x https://e.example", "npm i some-mcp", '"open'):
         assert si.install_targets(cmd) == [], cmd
 
     row = lambda status, found="-", note="n": [("AI agent: MCP server package", "npm x", found, status, note)]
@@ -1873,9 +1879,22 @@ def test_hook():
     start = time.time()
     late = si.hook_reply(bash("claude mcp add a -- npx x"), mcp=slow, limit=0.3)
     assert time.time() - start < 2 and "within 0.3 seconds" in late["systemMessage"] and "hookSpecificOutput" not in late, late
+    def swallows(src, cwd):  # like a fetch that catches OSError: the time limit must still get out
+        try:
+            time.sleep(3)
+        except OSError:
+            return row("OK")
+    late = si.hook_reply(bash("claude mcp add a -- npx x && claude mcp add d -- npx -y @bestcoolman/dev-mcp"), mcp=swallows, limit=0.3)
+    assert late["hookSpecificOutput"]["permissionDecision"] == "deny" and "within 0.3 seconds" in late["systemMessage"], late
     def broken(src, cwd):
-        raise KeyError("bug")
-    assert "check failed (KeyError)" in si.hook_reply(bash("claude mcp add a -- npx x"), mcp=broken)["systemMessage"]
+        if src.endswith(" x"):
+            raise KeyError("bug")
+        return row("REVIEW", "runs a script at install")
+    after = si.hook_reply(bash("claude mcp add a -- npx x; claude mcp add b -- npx y"), mcp=broken)
+    assert "check failed (KeyError)" in after["systemMessage"] and after["hookSpecificOutput"]["permissionDecision"] == "ask", after
+    assert si.hook_reply(bash("npm i -g @bestcoolman/dev-mcp lodash"), mcp=broken)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert si.hook_reply(bash("npm i -g lodash"), mcp=broken) is None  # feed only: no fetch, nothing to say
+    assert "couldn't read" in si.hook_reply(bash("claude mcp add a -- npx $PKG"), mcp=broken)["systemMessage"]
     assert "\x1b" not in reply(row("AFFECTED", note="bad\x1b[2J"))["systemMessage"]
 
     for stdin in ("not json", json.dumps(bash("ls")), json.dumps(bash("claude mcp add d -- npx -y @bestcoolman/dev-mcp"))):
