@@ -1,3 +1,4 @@
+import contextlib
 import io
 import hashlib
 import json
@@ -742,11 +743,32 @@ def test_launch_agent():
     import plistlib
     import secinspect as si
     with tempfile.TemporaryDirectory() as d:
-        p = si.launch_agent(f"{d}/it's here", f"{d}/it's here/secinspect.py", agents=f"{d}/LaunchAgents")
-        job = plistlib.load(open(p, "rb"))
+        p, a = si.launch_agent(f"{d}/it's here", f"{d}/it's here/secinspect.py", agents=f"{d}/LaunchAgents")
+        job, agents = plistlib.load(open(p, "rb")), plistlib.load(open(a, "rb"))
         assert job["Label"] == si.LAUNCH_LABEL and job["StartInterval"] == 21600
         cmd = job["ProgramArguments"][2]
         assert cmd.count("--update") == 1 and "--desktop" in cmd and "'\"'\"'" in cmd  # quoted for sh
+        assert "/watch.json" in cmd and "/baseline.json" in cmd and "--agents-only" not in cmd
+        # the 15-minute job: agent checks only, its own state, so neither job's diff disturbs the other's
+        acmd = agents["ProgramArguments"][2]
+        assert agents["Label"] != job["Label"] and agents["StartInterval"] == 900 and agents["StandardErrorPath"] != job["StandardErrorPath"]
+        assert "--agents-only" in acmd and "/agent-watch.json" in acmd and "/agent-baseline.json" in acmd and "--update" not in acmd, acmd
+    boom = lambda *a, **k: 1 / 0
+    saved = {n: getattr(si, n) for n in ("scan_files", "check_version", "check_distro", "check_feed_updates", "check_docker", "check_stores",
+                                          "check_mcp", "check_agent_feed", "check_agent_tools", "check_skills", "check_hooks")}
+    try:  # --agents-only touches no CVE feed, package manager or disk walk
+        for n in list(saved)[:6]:
+            setattr(si, n, boom)
+        si.check_mcp = lambda rows: [("AI agent: MCP servers", "~/.claude.json", "x", "REVIEW", "new server")]
+        si.check_agent_feed = si.check_agent_tools = si.check_skills = si.check_hooks = lambda *a, **k: []
+        with tempfile.TemporaryDirectory() as d:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                assert si.main(["--watch", os.path.join(d, "w.json"), "--agents-only"]) == 0
+            assert "NEW  AI agent: MCP servers" in out.getvalue(), out.getvalue()
+    finally:
+        for n, f in saved.items():
+            setattr(si, n, f)
 
 
 def test_osv():

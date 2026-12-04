@@ -3669,14 +3669,18 @@ def launch_agent(d, py, agents=os.path.join(HOME, "Library", "LaunchAgents")):
     """Writes the macOS LaunchAgent (launchd is cron's Mac equivalent, and runs missed jobs after sleep). Not started:
     --install prints the command, as it does the cron line."""
     q = shlex.quote
-    cmd = (f"{q(sys.executable)} {q(py)} --update; "
-           f"{q(sys.executable)} {q(py)} --watch {q(os.path.join(d, 'watch.json'))} --baseline {q(os.path.join(d, 'baseline.json'))} --desktop")
+    watch = lambda name, extra="": (f"{q(sys.executable)} {q(py)} --watch {q(os.path.join(d, name + 'watch.json'))} "
+                                    f"--baseline {q(os.path.join(d, name + 'baseline.json'))}{extra} --desktop")
     os.makedirs(agents, exist_ok=True)
-    path = os.path.join(agents, LAUNCH_LABEL + ".plist")
-    with open(path, "wb") as fh:
-        plistlib.dump({"Label": LAUNCH_LABEL, "ProgramArguments": ["/bin/sh", "-c", cmd], "StartInterval": 6 * 3600,
-                       "RunAtLoad": True, "StandardErrorPath": os.path.join(d, "watch.log")}, fh)
-    return path
+    paths = []
+    # every 6 hours, everything; every 15 minutes, only the AI agent setup, with its own state so the two diffs don't disturb each other
+    for label, cmd, every, name in ((LAUNCH_LABEL, f"{q(sys.executable)} {q(py)} --update; " + watch(""), 6 * 3600, ""),
+                                    (LAUNCH_LABEL + ".agents", watch("agent-", " --agents-only"), 15 * 60, "agent-")):
+        paths.append(os.path.join(agents, label + ".plist"))
+        with open(paths[-1], "wb") as fh:
+            plistlib.dump({"Label": label, "ProgramArguments": ["/bin/sh", "-c", cmd], "StartInterval": every,
+                           "RunAtLoad": True, "StandardErrorPath": os.path.join(d, name + "watch.log")}, fh)
+    return paths
 
 
 def install_agent(d, log, key=None):
@@ -3702,15 +3706,19 @@ def install_agent(d, log, key=None):
         print(f"\nInstalled. Run it with:  python3 {py}\nApply fixes:            python3 {py} --fix", file=sys.stderr)
         print(hook_snippet(py), file=sys.stderr)
         if sys.platform == "darwin" and not is_root():
-            plist = launch_agent(d, py)
-            print(f"To check every 6 hours and show a notification when something changes (a refused update keeps the last "
-                  f"signed copy and says why):\n  launchctl bootstrap gui/{os.getuid()} {plist}\nTo stop:  launchctl bootout "
-                  f"gui/{os.getuid()} {plist}\nGive {sys.executable} Full Disk Access (System Settings > Privacy & Security) "
+            plists = launch_agent(d, py)
+            uid = os.getuid()
+            print(f"To check everything every 6 hours and your AI agent setup (MCP servers, skills, hooks) every 15 minutes, and show "
+                  f"a notification when something changes (a refused update keeps the last signed copy and says why):\n"
+                  + "".join(f"  launchctl bootstrap gui/{uid} {p}\n" for p in plists) + "To stop:\n"
+                  + "".join(f"  launchctl bootout gui/{uid} {p}\n" for p in plists) + f"Give {sys.executable} Full Disk Access (System Settings > Privacy & Security) "
                   "or it can't read Documents, Desktop or Downloads in the background.", file=sys.stderr)
         else:
             print(f"For cron (every 6 hours; a refused update keeps the last signed copy and says why):\n"
                   f"  0 */6 * * * python3 {py} --update; python3 {py} --watch {os.path.join(d, 'watch.json')} "
-                  f"--baseline {os.path.join(d, 'baseline.json')}", file=sys.stderr)
+                  f"--baseline {os.path.join(d, 'baseline.json')}\n"
+                  f"  */15 * * * * python3 {py} --watch {os.path.join(d, 'agent-watch.json')} --baseline {os.path.join(d, 'agent-baseline.json')} "
+                  "--agents-only", file=sys.stderr)
     return rc
 
 
@@ -3758,6 +3766,7 @@ def main(argv):
     ap.add_argument("--verify-log", action="store_true", help="check the --fix audit log hasn't been edited, then exit")
     ap.add_argument("--install", action="store_true", help="keep a copy in /opt/amiaffected (or ~/.local/share/amiaffected), "
                     "pin the release key, and print the cron line")
+    ap.add_argument("--agents-only", action="store_true", help=argparse.SUPPRESS)  # the 15-minute job: AI agent setup only
     ap.add_argument("--update", action="store_true", help="update the installed copy, only if the release is signed by the pinned key")
     args = ap.parse_args(argv)
     if args.hook:
@@ -3807,7 +3816,9 @@ def main(argv):
         print(f"{args.cve}: CAN'T SAY. The check that covers it ({', '.join(sorted(n for v in by_section.values() for n in v))}) looks at installed "
               f"programs, which {'this tool does not do on Windows yet' if WINDOWS else '--files-only leaves out'}.")
         return 3
-    if quick:
+    if args.agents_only:  # no CVE feeds, package managers or disk walk: project .mcp.json files wait for the 6-hour run
+        rows = check_mcp([]) + check_agent_feed() + check_agent_tools() + check_skills() + check_hooks()
+    elif quick:
         rows = [r for adv in ADVISORIES["versions"] if adv["name"] in by_section.get("versions", ()) for r in check_version(adv)]
         rows += check_distro(offline=bool(args.no_update_check or os.environ.get("SECINSPECT_NO_UPDATE_CHECK")))
     elif args.files_only:  # the repo, not the runner: no binaries, caches, trust stores, keys or home configs (docker
