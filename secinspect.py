@@ -47,6 +47,7 @@ import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import zlib
 
 WINDOWS = os.name == "nt"
 if WINDOWS:
@@ -809,10 +810,13 @@ def skill_source(src):
     return None
 
 
-def gh_json(url):
+def gh_json(url, cap=10_000_000):
     req = urllib.request.Request(url, headers={"User-Agent": "amiaffected", "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+        data = r.read(cap + 1)
+    if len(data) > cap:
+        raise OSError(f"{url}: over {cap} bytes")
+    return json.loads(data)
 
 
 def fetch_skill(owner, repo, ref, path, dest, get=gh_json, raw=None, limits=(300, 20_000_000)):
@@ -845,43 +849,168 @@ def fetch_skill(owner, repo, ref, path, dest, get=gh_json, raw=None, limits=(300
     return skipped
 
 
-def skill_check(src, get=gh_json, raw=None):
-    """--skill: print what the skill checks find in one skill (or a folder of them) and return the exit code."""
+def skill_rows(src, get=gh_json, raw=None):
+    """--skill: (rows, lines to print after the verdict) for one skill or a folder of them. Never prints, so the hook can use it."""
+    name = SKILLS["name"]
     where = skill_source(src) if not os.path.isdir(src) else None
     if where:
         d = os.path.join(tempfile.mkdtemp(prefix="amiaffected-skill-"), os.path.basename(where[3]) or where[1])
-        print(f"Fetching github.com/{where[0]}/{where[1]}/{where[3]} ...", file=sys.stderr)
         try:
             skipped = fetch_skill(*where, d, get, raw)
         except (OSError, ValueError) as e:
-            print(f"couldn't fetch it: {e}", file=sys.stderr)
-            return 3
+            return [(name, f"github.com/{where[0]}/{where[1]}/{where[3]}", "-", "UNKNOWN", f"couldn't fetch it: {e}")], []
     elif os.path.isdir(src):
         d, skipped = os.path.abspath(src), []
     else:
-        print(f"{src}: not a folder, a GitHub URL or a claude-code-templates name (category/skill)", file=sys.stderr)
-        return 3
+        return [(name, src, "-", "UNKNOWN", "not a folder, a GitHub URL or a claude-code-templates name (category/skill)")], []
     dirs = sorted({os.path.dirname(p) for p in glob.glob(os.path.join(d, "**", "SKILL.md"), recursive=True)})
     if not dirs:
-        print(f"No SKILL.md in {d}: not a skill, or the name is wrong.")
-        return 3
+        return [(name, d, "-", "UNKNOWN", "no SKILL.md here: not a skill, or the name is wrong")], []
     rows = check_skills(home=os.path.join(d, ".no-home"), extra=dirs, every_folder=True)
-    rows += [(SKILLS["name"], s, "left out", "REVIEW", "a link or submodule isn't fetched; look at it before installing")
-             for s in skipped]
-    flagged = [r for r in rows if r[3] in ("AFFECTED", "REVIEW")]
+    rows += [(name, s, "left out", "REVIEW", "a link or submodule isn't fetched; look at it before installing") for s in skipped]
+    after = ["This is the copy that was scanned, so install it rather than fetching again:"] + \
+        [f"  cp -R {shlex.quote(x)} ~/.claude/skills/" for x in dirs] if where and not any(r[3] == "AFFECTED" for r in rows) else []
+    return rows, after
+
+
+def print_check(rows, after=()):
+    """Print the rows of a pre-install check (--skill, --mcp) with a verdict; return the exit code: 1 flagged, 3 can't check, 0 clean."""
     widths = [max(len(str(r[i])) for r in rows) for i in range(4)]
     for r in rows:
         print("  ".join(str(c).ljust(w) for c, w in zip(r, widths)), r[4])
+    flagged = any(r[3] in ("AFFECTED", "REVIEW") for r in rows)
     if any(r[3] == "AFFECTED" for r in rows):
         print("\nDon't install it.")
     elif flagged:
         print("\nRead the flagged files before installing: most flags are a script doing something worth a look, not proof of harm.")
+    elif any(r[3] == "UNKNOWN" for r in rows):
+        print("\nNot checked: see the note above.")
     else:
         print("\nNothing obvious found (a clean result is not a guarantee: read any scripts it ships).")
-    if where and not any(r[3] == "AFFECTED" for r in rows):
-        print("This is the copy that was scanned, so install it rather than fetching again:\n" +
-              "\n".join(f"  cp -R {shlex.quote(x)} ~/.claude/skills/" for x in dirs))
-    return 1 if flagged else 0
+    print("\n".join(after)) if after else None
+    return 1 if flagged else 3 if any(r[3] == "UNKNOWN" for r in rows) else 0
+
+
+# --mcp: check an MCP server's npm package before it is installed. The signed feed is read first, offline; only then is
+# the package fetched from registry.npmjs.org (never from a private registry, whose package names stay on this machine),
+# its sha512 checked, and its files scanned in memory with the skill checks. Nothing is written to disk or run.
+# ponytail: the package itself, not its dependencies; npm only (a PyPI server gets the feed check).
+MCP_CHECK = "AI agent: MCP server package"
+NPM = "https://registry.npmjs.org/"
+RISKY = {"reads credentials", "pipes a download into a shell", "downloads a program and runs it", "sends data to a capture service",
+         "hides what it runs"}  # with an install script these run on `npm install`, before you ever start the server
+INSTALL_SCRIPTS = ("preinstall", "install", "postinstall")
+
+
+def mcp_source(src):
+    """(ecosystem, package, version or tag) for an npm spec or a pasted launch command (npx -y pkg, claude mcp add x -- npx pkg)."""
+    try:
+        words = shlex.split(src)
+    except ValueError:
+        return None
+    if len(words) == 1:
+        words = ["npx", words[0]]
+    at = next((i for i, w in enumerate(words) if os.path.basename(w) in ("npx", "bunx", "uvx", "pnpm", "yarn")), None)
+    if at is None:
+        return None
+    eco_pkg = server_package(words[at], words[at + 1:])
+    if eco_pkg and eco_pkg[0] == "npm" and not eco_pkg[2]:  # server_package keeps exact versions only; a tag (pkg@next) is kept here
+        spec = next((w for w in words[at + 1:] if w.lstrip("@").partition("@")[0] == eco_pkg[1].lstrip("@")), "")
+        tag = spec[1:].partition("@")[2] if spec.startswith("@") else spec.partition("@")[2]
+        return eco_pkg[:2] + (tag or "latest",) if not tag or re.fullmatch(r"[A-Za-z][\w.-]*", tag) else None
+    return eco_pkg
+
+
+def private_registry(package, home=HOME, cwd="."):
+    """The registry npm would install this package from, if it isn't the public one; else ""."""
+    scope = package.split("/")[0] + ":registry" if package.startswith("@") else None
+    found = os.environ.get("npm_config_registry") or os.environ.get("NPM_CONFIG_REGISTRY") or ""
+    for p in (os.path.join(home, ".npmrc"), os.path.join(cwd, ".npmrc")):  # the project's file wins, as in npm
+        try:
+            for line in open(p, errors="replace"):
+                k, _, v = (x.strip() for x in line.partition("="))
+                if k == "registry" or k == scope:
+                    found = v
+        except OSError:
+            pass
+    return "" if not found or found.rstrip("/") + "/" == NPM else found
+
+
+def npm_package_rows(package, version, get, limits):
+    """Fetch one npm release and scan its files in memory. (rows, resolved version)."""
+    item = f"npm {package}@{version}"
+    doc = json.loads(get(NPM + urllib.parse.quote(package, safe="@") + "/" + urllib.parse.quote(version), 5_000_000))
+    version, dist = str(doc.get("version", version)), doc.get("dist") or {}
+    item, url = f"npm {package}@{version}", str(dist.get("tarball", ""))
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https" or u.hostname != "registry.npmjs.org":
+        return [(MCP_CHECK, item, "-", "UNKNOWN", f"its download address isn't on registry.npmjs.org ({u.hostname}): not fetched")], version
+    algo, _, want = str(dist.get("integrity", "")).partition("-")
+    if algo != "sha512":
+        return [(MCP_CHECK, item, "-", "UNKNOWN", "npm lists no sha512 for it, so the download can't be verified")], version
+    data = get(url, limits[2])
+    if base64.b64decode(want) != hashlib.sha512(data).digest():
+        return [(MCP_CHECK, item, "-", "UNKNOWN", "the download doesn't match the sha512 npm lists for it: not scanned")], version
+    rows, manifest, count, total = [], {}, 0, 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            for m in tar:
+                count += 1
+                total += m.size
+                if count > limits[0] or m.size > limits[1] or total > limits[2]:
+                    return [(MCP_CHECK, item, "-", "UNKNOWN", "too big to check here (over the file count or size limits): read it before installing")], version
+                if not m.isfile():  # links and folders: nothing to read
+                    continue
+                path = m.name.split("/", 1)[-1]
+                body = tar.extractfile(m).read()
+                if path == "package.json":
+                    try:
+                        manifest = json.loads(body)
+                    except ValueError:
+                        pass
+                rows += [(MCP_CHECK, f"{item}/{path}", label, "REVIEW", SKILL_NOTES[label].replace("the skill", "the package")) for label in sorted(skill_file_findings(path, body))]
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as e:
+        return [(MCP_CHECK, item, "-", "UNKNOWN", f"the package couldn't be unpacked ({e.__class__.__name__}): not scanned")], version
+    scripts = manifest.get("scripts") if isinstance(manifest, dict) else None
+    runs = [f"{k}: {scripts[k]}" for k in INSTALL_SCRIPTS if isinstance(scripts, dict) and isinstance(scripts.get(k), str)]
+    deps = manifest.get("dependencies") if isinstance(manifest, dict) else None
+    note = [f"{count} files scanned", f"the package itself only; {len(deps) if isinstance(deps, dict) else 0} dependencies not checked"]
+    try:  # the publish date, from the full document; ponytail: skipped when that's large or slow
+        published = json.loads(get(NPM + urllib.parse.quote(package, safe="@"), 10_000_000)).get("time", {}).get(version, "")
+        days = (datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - _dt(published)).days
+        note += [f"published {days} day(s) ago: a hijacked release is usually caught within days, so waiting a week is safer"] if 0 <= days < 7 else []
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    risky = sorted({r[2] for r in rows} & RISKY)
+    if runs and risky:
+        return rows + [(MCP_CHECK, item, "runs a script at install", "REVIEW", f"npm runs {'; '.join(runs)} on install, and the package also "
+                        f"{', '.join(risky)}: read it before installing; " + "; ".join(note))], version
+    note += [f"runs at install: {'; '.join(runs)}"] if runs else []
+    return rows + [(MCP_CHECK, item, "-", "OK", "; ".join(note))], version
+
+
+def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 150_000_000)):
+    """--mcp: rows for one MCP server package. get(url, cap) -> bytes; it's never called for a feed hit or a private registry."""
+    get = get or fetch
+    pkg = mcp_source(src)
+    if not pkg:
+        return [(MCP_CHECK, src, "-", "UNKNOWN", "not an npm package (name, name@1.2.3, name@tag) or an npx/uvx launch command; a version range can't be checked, so pin one (for a GitHub URL or folder, use --skill)")]
+    eco, package, version = pkg
+    exact = version if re.fullmatch(r"\d[\w.+-]*", version) else ""
+    hit = feed_row(MCP_CHECK, f"{eco} {package}", package, eco, package, exact, pin="")
+    if hit and hit[3] == "AFFECTED":
+        return [hit]
+    if eco != "npm":
+        return [hit] if hit else [(MCP_CHECK, f"{eco} {package}", version or "-", "OK", "no advisory in the feed; the code wasn't downloaded (npm packages only)")]
+    if reg := private_registry(package, home, cwd):
+        return [(MCP_CHECK, f"npm {package}", version, "UNKNOWN", f"can't check: it installs from a private registry ({urllib.parse.urlsplit(reg).hostname or reg}), "
+                 "and its name isn't sent anywhere else")]
+    try:
+        rows, resolved = npm_package_rows(package, version, get, limits)
+    except (OSError, ValueError) as e:
+        return [(MCP_CHECK, f"npm {package}@{version}", "-", "UNKNOWN", f"couldn't fetch it from npm: {e}")]
+    hit = feed_row(MCP_CHECK, f"npm {package}@{resolved}", package, eco, package, resolved, pin="") if resolved != exact else hit
+    return [hit] if hit and hit[3] == "AFFECTED" else ([hit] if hit else []) + rows
 
 
 def check_hooks(home=HOME):
@@ -3194,13 +3323,16 @@ def newest_checked(path):
         return ""
 
 
-def fetch(url):
+def fetch(url, cap=MAX_READ):
     # Cloudflare in front of the site turns away Python's default User-Agent
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "amiaffected"}), timeout=60) as r:
-            return r.read()
+            data = r.read(cap + 1)
     except http.client.HTTPException as e:  # a cut-off response isn't an OSError; callers handle OSError
         raise OSError(f"{url}: {e!r}") from e
+    if len(data) > cap:
+        raise OSError(f"{url}: over {cap} bytes, not read")
+    return data
 
 
 def update_agent(d, log):
@@ -3342,6 +3474,9 @@ def main(argv):
                                                "covered by this copy; exit code 1, 0 or 3")
     ap.add_argument("--skill", metavar="SOURCE", help="scan one skill before installing it: a folder, a GitHub URL, or a "
                     "claude-code-templates name such as creative-design/frontend-design; exit 1 if anything is flagged")
+    ap.add_argument("--mcp", metavar="SOURCE", help="check one MCP server before adding it: an npm package (name, name@1.2.3) or "
+                    "the launch command you were given (npx -y pkg, claude mcp add x -- npx pkg). Reads the signed feed first, then "
+                    "downloads the package from npmjs.org and scans it in memory, never from a private registry; exit 1 if anything is flagged")
     ap.add_argument("--new-since", metavar="BASE_JSON",
                     help="mark findings that the --json file from an earlier scan (say, of the branch a pull request merges "
                          "into) doesn't have, and exit 1 if any is new; for a pull request gate")
@@ -3365,7 +3500,10 @@ def main(argv):
     if WINDOWS and (args.fix or args.install or args.update or args.watch):
         ap.error("on Windows only the scan itself runs: --fix, --install, --update and --watch aren't supported yet")
     if args.skill:
-        return skill_check(args.skill)
+        print(f"Checking {args.skill} ...", file=sys.stderr) if not os.path.isdir(args.skill) else None
+        return print_check(*skill_rows(args.skill))
+    if args.mcp:
+        return print_check(mcp_check_rows(args.mcp, cwd=os.getcwd()))
     if args.install:
         return install_agent(agent_dir(), AuditLog(log_path))
     if args.update:

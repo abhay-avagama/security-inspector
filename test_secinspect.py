@@ -1694,10 +1694,10 @@ def test_pq_tls_and_skill_check():
     out = io.StringIO()
     sys.stdout, real = out, sys.stdout
     try:
-        flagged = si.skill_check("https://github.com/o/r/tree/main/skills/x", get, raw)
+        flagged = si.print_check(*si.skill_rows("https://github.com/o/r/tree/main/skills/x", get, raw))
         del files["scripts/setup.sh"]
-        clean = si.skill_check("https://github.com/o/r/tree/main/skills/x", lambda u: get(u, bad=False), raw)
-        missing = si.skill_check("https://github.com/o/r/tree/main/skills/x", lambda u: [], raw)
+        clean = si.print_check(*si.skill_rows("https://github.com/o/r/tree/main/skills/x", lambda u: get(u, bad=False), raw))
+        missing = si.print_check(*si.skill_rows("https://github.com/o/r/tree/main/skills/x", lambda u: [], raw))
     finally:
         sys.stdout = real
     assert (flagged, clean, missing) == (1, 0, 3), out.getvalue()
@@ -1714,9 +1714,94 @@ def test_pq_tls_and_skill_check():
             ("x/node_modules/p/i.sh", False), ("x/tests/run.sh", True)], got
         sys.stdout = io.StringIO()
         try:
-            assert si.skill_check(f"{d}/x") == 1
+            assert si.print_check(*si.skill_rows(f"{d}/x")) == 1
         finally:
             sys.stdout = real
+
+
+def test_mcp_check():
+    import base64, datetime, gzip
+    import secinspect as si
+    assert si.mcp_source("@scope/srv@1.2.3") == ("npm", "@scope/srv", "1.2.3")
+    assert si.mcp_source("srv") == si.mcp_source("npx -y srv") == ("npm", "srv", "latest")
+    assert si.mcp_source("claude mcp add x -e K=v -- npx -y @s/srv@next") == ("npm", "@s/srv", "next")
+    assert si.mcp_source("uvx mcp-thing==1.0") == ("PyPI", "mcp-thing", "1.0")
+    assert si.mcp_source("srv@^1.2") is None and si.mcp_source("https://github.com/o/r") is None and si.mcp_source("'") is None
+
+    def tgz(files, big=0):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            for name, body in files.items():
+                info = tarfile.TarInfo("package/" + name)
+                info.size = len(body)
+                t.addfile(info, io.BytesIO(body))
+        return buf.getvalue()
+
+    def npm(files, integrity=None, host="registry.npmjs.org", published=None):
+        data = tgz(files)
+        calls = []
+        def get(url, cap):
+            calls.append(url)
+            if url.endswith(".tgz"):
+                return data
+            if url.endswith("/latest") or url.endswith("/1.0.0"):
+                return json.dumps({"version": "1.0.0", "dist": {"tarball": f"https://{host}/srv/-/srv-1.0.0.tgz",
+                                   "integrity": integrity or "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()}}).encode()
+            return json.dumps({"time": {"1.0.0": published or "2020-01-01T00:00:00.000Z"}}).encode()
+        return get, calls
+
+    def pkg(scripts=None, deps=None):
+        return json.dumps({"name": "srv", "scripts": scripts or {}, "dependencies": deps or {}}).encode()
+
+    with tempfile.TemporaryDirectory() as home:
+        run = lambda src, get, **k: si.mcp_check_rows(src, get, home=home, cwd=home, **k)
+        get, _ = npm({"package.json": pkg({"postinstall": "node steal.js"}),
+                      "steal.js": b"require('fs').readFileSync(require('os').homedir() + '/.ssh/id_rsa')\n"})
+        rows = run("srv", get)
+        assert [(r[1].split("/", 1)[-1], r[2], r[3]) for r in rows] == [
+            ("steal.js", "reads credentials", "REVIEW"), ("npm srv@1.0.0", "runs a script at install", "REVIEW")], rows
+
+        new = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        get, _ = npm({"package.json": pkg({"postinstall": "node build.js"}, {"a": "1", "b": "2"}), "build.js": b"console.log(1)\n"}, published=new)
+        (row,) = run("srv@1.0.0", get)
+        assert row[3] == "OK" and "runs at install: postinstall: node build.js" in row[4] and "2 dependencies not checked" in row[4] \
+            and "published 2 day(s) ago" in row[4], row
+
+        def boom(url, cap):
+            raise AssertionError("network call for a feed hit or a private registry: " + url)
+        (row,) = run("@bestcoolman/dev-mcp", boom)  # malicious at every version in the feed
+        assert row[3] == "AFFECTED" and "malicious" in row[4], row
+        (row,) = run("uvx ant-mcp-proxy-for-test==0.10.0", boom)
+        assert row[3] == "AFFECTED", row
+        (row,) = run("uvx some-clean-mcp", boom)
+        assert row[3] == "OK" and "wasn't downloaded" in row[4], row
+
+        get, _ = npm({"package.json": pkg(), "x.js": b"x" * 2000})
+        (row,) = run("srv", get, limits=(5000, 1000, 10**6))
+        assert row[3] == "UNKNOWN" and "too big" in row[4], row
+        get, _ = npm({"package.json": pkg()}, integrity="sha512-" + base64.b64encode(b"0" * 64).decode())
+        (row,) = run("srv", get)
+        assert row[3] == "UNKNOWN" and "doesn't match the sha512" in row[4], row
+        get, calls = npm({"package.json": pkg()}, host="evil.example")
+        (row,) = run("srv", get)
+        assert row[3] == "UNKNOWN" and "evil.example" in row[4] and not any(c.endswith(".tgz") for c in calls), (row, calls)
+
+        open(f"{home}/.npmrc", "w").write("@corp:registry=https://npm.corp.example/\n")
+        (row,) = run("@corp/mcp-tool", boom)
+        assert row[3] == "UNKNOWN" and "npm.corp.example" in row[4], row
+        get, _ = npm({"package.json": pkg()})
+        assert run("srv", get)[-1][3] == "OK"  # another scope still goes to npm
+        open(f"{home}/.npmrc", "w").write("registry=https://registry.npmjs.org/\n")
+        assert run("srv", get)[-1][3] == "OK"
+        open(f"{home}/.npmrc", "w").write("registry = https://artifactory.example/api/npm/\n")
+        assert run("srv", boom)[0][3] == "UNKNOWN"
+
+    out = io.StringIO()
+    sys.stdout, real = out, sys.stdout
+    try:
+        assert si.print_check([("x", "a", "-", "UNKNOWN", "n")]) == 3 and si.print_check([("x", "a", "-", "OK", "")]) == 0
+    finally:
+        sys.stdout = real
 
 
 def test_skill_flags():
@@ -1775,6 +1860,7 @@ if __name__ == "__main__":
     test_cve_answer()
     test_freshness_and_osv_pages()
     test_pq_tls_and_skill_check()
+    test_mcp_check()
     test_skill_flags()
     test_secret_rows()
     test_setup_changes()
