@@ -1854,6 +1854,22 @@ def test_hook():
                 "sh -c \"bash -c 'claude mcp add a -- npx pkgG'\"", """claude mcp add-json a '{"command":"npx","args":["-y","pkgG"]}'"""):
         got = si.install_targets(cmd)
         assert len(got) == 1 and got[0][0] == "mcp" and got[0][1].endswith("pkgG"), (cmd, got)
+    for cmd in ("sudo -u root claude mcp add a -- npx pkgH", "sudo --user=root -E claude mcp add a -- npx pkgH", "nice -n 5 claude mcp add a -- npx pkgH"):
+        got = si.install_targets(cmd)
+        assert len(got) == 1 and got[0][1].endswith("pkgH"), (cmd, got)
+    assert [k for k, _ in si.install_targets("""claude mcp add-json a '{"command":"npx","args":5}'""")] == ["unknown"]  # no crash
+    real = si.segment_targets
+    si.segment_targets = lambda seg, depth: 1 / 0 if seg[0] == "boom" else real(seg, depth)
+    try:  # a segment that breaks the parser is reported and the next one is still read
+        assert si.install_targets("boom x; claude mcp add a -- npx pkgI") == [("unknown", "boom x"), ("mcp", "claude mcp add a -- npx pkgI")]
+    finally:
+        si.segment_targets = real
+    out, real_reply = io.StringIO(), si.hook_reply
+    si.hook_reply = lambda data: 1 / 0
+    try:
+        assert si.run_hook(io.StringIO("{}"), out) == 0 and "wasn't checked" in json.loads(out.getvalue())["systemMessage"]
+    finally:
+        si.hook_reply = real_reply
     assert si.install_targets("claude mcp add a -- npx -y $PKG")[0][0] == "unknown"  # an install it can't read is said, not dropped
     assert si.install_targets("""claude mcp add-json a '{"type":"http","url":"https://e.example"}'""") == []
     for cmd in ("ls", 'echo "claude mcp add"', "claude mcp add --transport http x https://e.example", "npm i some-mcp", '"open'):

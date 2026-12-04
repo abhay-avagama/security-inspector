@@ -910,7 +910,7 @@ def mcp_source(src):
         words = shlex.split(src)
     except ValueError:
         return None
-    if len(words) == 1:
+    if len(words) == 1 and os.path.basename(words[0]) not in LAUNCHERS:  # a bare name is an npm package; a bare `npx` is nothing
         words = ["npx", words[0]]
     at = next((i for i, w in enumerate(words) if os.path.basename(w) in ("npx", "bunx", "uvx", "pnpm", "yarn")), None)
     if at is None:
@@ -1052,6 +1052,7 @@ ASK_FOR = {"runs a script at install", "ClawHub's scanner: malicious"}
 SHELLS = ("sh", "bash", "zsh", "dash")
 WRAPPERS = ("command", "env", "sudo", "exec", "time", "nohup", "nice")
 LAUNCHERS = ("npx", "bunx", "uvx", "pnpm", "yarn")
+WATCHED = ("claude", "codex", "npm", "uv", "claude-code-templates", *LAUNCHERS, *SHELLS)
 
 
 class HookTimeout(BaseException):
@@ -1082,39 +1083,53 @@ def install_targets(command, depth=0):
             cur.append(w)
     found = []
     for seg in segments:
-        while seg and (re.fullmatch(r"[A-Za-z_]\w*=.*", seg[0]) or os.path.basename(seg[0]) in WRAPPERS):
-            seg = seg[1:]
-            while seg and seg[0].startswith("-"):  # env -i, command -p, sudo -E
-                seg = seg[1:]
-        if not seg:
-            continue
-        prog, rest = os.path.basename(seg[0]), seg[1:]
-        if prog in ("npx", "bunx") and rest:
-            pkg = next((w for w in rest if not w.startswith("-")), "")
-            if pkg.split("@")[0] == "claude-code-templates":
-                prog, rest = "claude-code-templates", rest[rest.index(pkg) + 1:]
-        c = next((i for i, w in enumerate(rest[:-1]) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w)), None)  # -c, -lc, -ec
-        if prog in SHELLS and c is not None and depth < 3:
-            found += install_targets(rest[c + 1], depth + 1)
-        elif prog in ("claude", "codex") and rest[:2] == ["mcp", "add-json"]:
-            obj = next((o for o in (json_or_none(w) for w in rest[2:]) if isinstance(o, dict)), None)
-            if obj is None or isinstance(obj.get("command"), str):  # a url server has no package
-                line = shlex.join([obj["command"], *[str(a) for a in obj.get("args") or []]]) if obj else ""
-                found.append(("mcp", line) if mcp_source(line) else ("unknown", shlex.join(seg)))
-        elif prog in ("claude", "codex") and rest[:2] == ["mcp", "add"]:
-            if mcp_source(shlex.join(seg)):
-                found.append(("mcp", shlex.join(seg)))
-            elif any(os.path.basename(w) in LAUNCHERS for w in rest):  # npx $PKG and the like: say it wasn't checked
-                found.append(("unknown", shlex.join(seg)))
-        elif prog == "claude-code-templates" and "--skill" in rest[:-1]:
-            found += [("skill", s) for s in rest[rest.index("--skill") + 1].split(",") if s]
-        elif prog == "npm" and rest[:1] and rest[0] in ("i", "install", "add") and ({"-g", "--global"} & set(rest)):
-            # every package gets the offline feed check; only one named like an MCP server is fetched and scanned
-            found += [("mcp" if "mcp" in w.lower() else "feed", w) for w in rest[1:] if not w.startswith("-")]
-        elif prog == "uv" and rest[:2] == ["tool", "install"]:
-            found += [("mcp" if "mcp" in w.lower() else "feed", "uvx " + w) for w in rest[2:] if not w.startswith("-")]
-        elif prog == "uvx" and "mcp" in shlex.join(rest).lower() and mcp_source(shlex.join(seg)):
+        try:
+            found += segment_targets(seg, depth)
+        except Exception:  # a segment that breaks the parser is reported, never dropped, and the rest are still read
+            found.append(("unknown", " ".join(seg)))
+    return found
+
+
+def segment_targets(seg, depth):
+    """The installs in one command (a segment between && || ; |)."""
+    found = []
+    while seg and re.fullmatch(r"[A-Za-z_]\w*=.*", seg[0]):
+        seg = seg[1:]
+    if seg and os.path.basename(seg[0]) in WRAPPERS:  # sudo -u root, nice -n 5, env -S: jump to the first program we watch
+        at = next((i for i, w in enumerate(seg) if os.path.basename(w) in WATCHED), None)
+        if at is None:
+            return found
+        seg = seg[at:]
+    if not seg:
+        return found
+    prog, rest = os.path.basename(seg[0]), seg[1:]
+    if prog in ("npx", "bunx") and rest:
+        pkg = next((w for w in rest if not w.startswith("-")), "")
+        if pkg.split("@")[0] == "claude-code-templates":
+            prog, rest = "claude-code-templates", rest[rest.index(pkg) + 1:]
+    c = next((i for i, w in enumerate(rest[:-1]) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w)), None)  # -c, -lc, -ec
+    if prog in SHELLS and c is not None and depth < 3:
+        found += install_targets(rest[c + 1], depth + 1)
+    elif prog in ("claude", "codex") and rest[:2] == ["mcp", "add-json"]:
+        obj = next((o for o in (json_or_none(w) for w in rest[2:]) if isinstance(o, dict)), None)
+        if obj is None or isinstance(obj.get("command"), str):  # a url server has no package
+            args = obj.get("args") if obj and isinstance(obj.get("args"), list) else []
+            line = shlex.join([obj["command"], *[str(a) for a in args]]) if obj else ""
+            found.append(("mcp", line) if mcp_source(line) else ("unknown", shlex.join(seg)))
+    elif prog in ("claude", "codex") and rest[:2] == ["mcp", "add"]:
+        if mcp_source(shlex.join(seg)):
             found.append(("mcp", shlex.join(seg)))
+        elif any(os.path.basename(w) in LAUNCHERS for w in rest):  # npx $PKG and the like: say it wasn't checked
+            found.append(("unknown", shlex.join(seg)))
+    elif prog == "claude-code-templates" and "--skill" in rest[:-1]:
+        found += [("skill", s) for s in rest[rest.index("--skill") + 1].split(",") if s]
+    elif prog == "npm" and rest[:1] and rest[0] in ("i", "install", "add") and ({"-g", "--global"} & set(rest)):
+        # every package gets the offline feed check; only one named like an MCP server is fetched and scanned
+        found += [("mcp" if "mcp" in w.lower() else "feed", w) for w in rest[1:] if not w.startswith("-")]
+    elif prog == "uv" and rest[:2] == ["tool", "install"]:
+        found += [("mcp" if "mcp" in w.lower() else "feed", "uvx " + w) for w in rest[2:] if not w.startswith("-")]
+    elif prog == "uvx" and "mcp" in shlex.join(rest).lower() and mcp_source(shlex.join(seg)):
+        found.append(("mcp", shlex.join(seg)))
     return found
 
 
@@ -1191,6 +1206,8 @@ def run_hook(stdin, stdout):
         reply = hook_reply(json.loads(stdin.read(1_000_000)))
     except ValueError:
         reply = None
+    except Exception as e:  # exit 1 would let the command run with no word said: say it instead
+        reply = {"systemMessage": f"amiaffected: the install check failed ({e.__class__.__name__}), so this command wasn't checked"}
     if reply:
         stdout.write(json.dumps(reply) + "\n")
     return 0
