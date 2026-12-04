@@ -1902,6 +1902,9 @@ def test_hook():
     unknown = reply(row("UNKNOWN", note="private registry"))
     assert "hookSpecificOutput" not in unknown and "goes ahead" in unknown["systemMessage"], unknown
     assert reply(row("OK")) is None and reply(row("AFFECTED"), cmd="ls") is None
+    wrapped = si.hook_reply(bash("sudo --us npm claude mcp add a -- npx x"), mcp=lambda src, cwd: 1 / 0)
+    assert wrapped["hookSpecificOutput"]["permissionDecision"] == "ask" and "hides which program" in wrapped["systemMessage"], wrapped
+    assert "hookSpecificOutput" not in si.hook_reply(bash("claude mcp add a -- npx -y $PKG"))  # a package it can't read still goes ahead
     assert si.hook_reply({"tool_name": "Write", "tool_input": {"command": "claude mcp add a -- npx x"}}) is None
     both = reply(row("REVIEW", "runs a script at install"), cmd="claude mcp add a -- npx x && claude mcp add b -- npx y")
     assert both["hookSpecificOutput"]["permissionDecision"] == "ask" and both["systemMessage"].count("npx") == 2

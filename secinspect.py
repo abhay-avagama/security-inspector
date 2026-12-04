@@ -1048,7 +1048,7 @@ def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 
 # check runs first. A feed hit is denied, an install script next to a risky finding asks you, any other flag is only a message
 # (pattern checks flag real packages too, and a guard that asks every time gets waved through), and anything it can't check
 # or parse goes ahead. ponytail: it reads the command as text, so whatever hides behind $(...), a variable or an alias goes ahead.
-ASK_FOR = {"runs a script at install", "ClawHub's scanner: malicious"}
+ASK_FOR = {"runs a script at install", "ClawHub's scanner: malicious", "a wrapper it can't read"}
 SHELLS = ("sh", "bash", "zsh", "dash")
 WRAPPERS = ("command", "env", "sudo", "exec", "time", "nohup", "nice")
 LAUNCHERS = ("npx", "bunx", "uvx", "pnpm", "yarn")
@@ -1195,6 +1195,8 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
                 results[i] = [hit]
         if kind == "feed" and i not in results:
             results[i] = []  # not named like an MCP server: the feed check is all it gets
+        elif kind == "unknown" and src == "a wrapped command":  # rare, and a bit suspicious: the user decides
+            results[i] = [("", "", "a wrapper it can't read", "REVIEW", "a wrapper (sudo, env, ...) hides which program runs, so it wasn't checked")]
         elif kind == "unknown":
             results[i] = [("", "", "-", "UNKNOWN", "couldn't read which package it starts")]
     def give_up(*_):
