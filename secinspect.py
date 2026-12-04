@@ -1054,20 +1054,26 @@ WRAPPERS = ("command", "env", "sudo", "exec", "time", "nohup", "nice")
 LAUNCHERS = ("npx", "bunx", "uvx", "pnpm", "yarn")
 WRAPPER_ARGS = {  # options that take a value, short letters and long names; time's are GNU time's
     "sudo": ("ugpChUrtDRT", {"--user", "--group", "--host", "--prompt", "--close-from", "--other-user", "--role", "--type", "--chdir", "--chroot", "--command-timeout"}),
-    "env": ("uC", {"--unset", "--chdir"}), "nice": ("n", {"--adjustment"}), "exec": ("a", set()), "time": ("fo", {"--format", "--output"}),
-    "command": ("", set()), "nohup": ("", set())}
+    "env": ("uCP", {"--unset", "--chdir"}), "nice": ("n", {"--adjustment"}), "exec": ("a", set()), "time": ("fo", {"--format", "--output"}),
+    "command": ("", set()), "nohup": ("", set())}  # env -P: BSD env's search path
+WATCHED = ("claude", "codex", "npm", "uv", "claude-code-templates", *LAUNCHERS, *SHELLS)
 
 
 def unwrap(seg):
-    """The command a run of VAR=x prefixes and wrappers (sudo -u root, env -i, nice -n 5) finally starts; None if unsure."""
+    """The command a run of VAR=x prefixes and wrappers (sudo -u root, env -i, nice -n 5) finally starts; None if unsure.
+    The option lists can't know every flag of every version, so after a wrapper, a watched program further on that isn't where
+    the parse landed means unsure: a wrong guess about an option ends as a message, never as silence."""
+    wrapped = False
     while True:
         while seg and re.fullmatch(r"[A-Za-z_]\w*=.*", seg[0]):
             seg = seg[1:]
         if not seg or os.path.basename(seg[0]) not in WRAPPER_ARGS:
-            return seg
+            later = any(os.path.basename(w) in WATCHED and "=" not in w for w in seg[1:])
+            return None if wrapped and seg and os.path.basename(seg[0]) not in WATCHED and later else seg
+        wrapped = True
         short, long = WRAPPER_ARGS[os.path.basename(seg[0])]
         i = 1
-        while i < len(seg) and seg[i].startswith("-") and seg[i] != "-":
+        while i < len(seg) and seg[i].startswith("-") and (seg[i] != "-" or os.path.basename(seg[0]) == "env"):  # env - is env -i
             o, i = seg[i], i + 1
             if o == "--":
                 break

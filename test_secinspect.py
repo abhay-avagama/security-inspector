@@ -1861,6 +1861,11 @@ def test_hook():
         assert len(got) == 1 and got[0][1].endswith("pkgH"), (cmd, got)
     assert [k for k, _ in si.install_targets("""env -S 'claude mcp add a -- npx pkgH'""")] == ["unknown"]
     assert si.install_targets("sudo -u root ls") == [] and si.install_targets("FOO=1") == []
+    assert si.install_targets("env - claude mcp add a -- npx pkgH")[0][0] == "mcp"
+    for cmd in ("sudo --us root claude mcp add a -- npx pkgH", "env -iS 'x' claude mcp add a -- npx pkgH", "sudo -X weird claude mcp add a -- npx pkgH"):
+        got = si.install_targets(cmd)  # an option the lists get wrong is reported, not passed in silence
+        assert got and got[0][0] in ("mcp", "unknown"), (cmd, got)
+    assert si.install_targets("grep claude notes.txt") == [] and si.install_targets("sudo grep claude notes.txt")[0][0] == "unknown"
     assert [k for k, _ in si.install_targets("""claude mcp add-json a '{"command":"npx","args":5}'""")] == ["unknown"]  # no crash
     real = si.segment_targets
     si.segment_targets = lambda seg, depth: 1 / 0 if seg[0] == "boom" else real(seg, depth)
