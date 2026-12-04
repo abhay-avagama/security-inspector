@@ -1052,10 +1052,15 @@ ASK_FOR = {"runs a script at install", "ClawHub's scanner: malicious"}
 SHELLS = ("sh", "bash", "zsh", "dash")
 WRAPPERS = ("command", "env", "sudo", "exec", "time", "nohup", "nice")
 LAUNCHERS = ("npx", "bunx", "uvx", "pnpm", "yarn")
-WRAPPER_ARGS = {  # options that take a value, short letters and long names; time's are GNU time's
-    "sudo": ("ugpChUrtDRT", {"--user", "--group", "--host", "--prompt", "--close-from", "--other-user", "--role", "--type", "--chdir", "--chroot", "--command-timeout"}),
-    "env": ("uCP", {"--unset", "--chdir"}), "nice": ("n", {"--adjustment"}), "exec": ("a", set()), "time": ("fo", {"--format", "--output"}),
-    "command": ("", set()), "nohup": ("", set())}  # env -P: BSD env's search path
+WRAPPER_ARGS = {  # wrapper: (short options taking a value, short ones that don't, long ones taking a value, long ones that don't)
+    "sudo": ("ugpChUrtDRT", "ABbEeHiKklNnPSsVv", {"--user", "--group", "--host", "--prompt", "--close-from", "--other-user", "--role",
+             "--type", "--chdir", "--chroot", "--command-timeout"}, {"--preserve-env", "--login", "--non-interactive", "--stdin", "--shell",
+             "--background", "--set-home", "--askpass", "--bell", "--edit", "--list", "--remove-timestamp", "--reset-timestamp",
+             "--preserve-groups", "--validate", "--version", "--help"}),
+    "env": ("uCPLU", "i0v", {"--unset", "--chdir"}, {"--ignore-environment", "--null", "--debug"}),  # P L U: BSD env's
+    "nice": ("n", "", {"--adjustment"}, set()), "exec": ("a", "cl", set(), set()),
+    "time": ("fo", "apqvV", {"--format", "--output"}, {"--portability", "--append", "--verbose", "--quiet"}),  # GNU time's
+    "command": ("", "pvV", set(), set()), "nohup": ("", "", set(), set())}
 WATCHED = ("claude", "codex", "npm", "uv", "claude-code-templates", *LAUNCHERS, *SHELLS)
 
 
@@ -1070,19 +1075,32 @@ def unwrap(seg):
         if not seg or os.path.basename(seg[0]) not in WRAPPER_ARGS:
             later = any(os.path.basename(w) in WATCHED and "=" not in w for w in seg[1:])
             return None if wrapped and seg and os.path.basename(seg[0]) not in WATCHED and later else seg
-        wrapped = True
-        short, long = WRAPPER_ARGS[os.path.basename(seg[0])]
+        wrapped, name = True, os.path.basename(seg[0])
+        short, flags, long, long_flags = WRAPPER_ARGS[name]
         i = 1
-        while i < len(seg) and seg[i].startswith("-") and (seg[i] != "-" or os.path.basename(seg[0]) == "env"):  # env - is env -i
+        while i < len(seg) and seg[i].startswith("-") and (seg[i] != "-" or name == "env"):  # env - is env -i
             o, i = seg[i], i + 1
-            if o == "--":
-                break
-            if os.path.basename(seg[0]) == "env" and o.startswith(("-S", "--split-string")):  # env -S "a command in one string"
+            if o in ("--", "-"):
+                if o == "--":
+                    break
+                continue
+            if name == "env" and o.startswith(("-S", "--split-string")):  # env -S "a command in one string"
                 return None
             if o.startswith("--"):
-                i += o in long  # --user root; --user=root is one word
-            elif at := next((k for k, c in enumerate(o[1:], 1) if c in short), None):
-                i += at == len(o) - 1  # -u root and -Eu root take the next word; -uroot doesn't
+                key = o.split("=", 1)[0]
+                if key in long:
+                    i += "=" not in o  # --user root; --user=root is one word
+                elif key not in long_flags:  # an abbreviation or an option from another version: not sure what follows
+                    return None
+                continue
+            if name == "nice" and re.fullmatch(r"-\d+", o):  # nice -5
+                continue
+            for k, c in enumerate(o[1:], 1):
+                if c in short:
+                    i += k == len(o) - 1  # -u root and -Eu root take the next word; -uroot doesn't
+                    break
+                if c not in flags:
+                    return None
         seg = seg[i:]
 
 

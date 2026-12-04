@@ -1855,7 +1855,9 @@ def test_hook():
         got = si.install_targets(cmd)
         assert len(got) == 1 and got[0][0] == "mcp" and got[0][1].endswith("pkgG"), (cmd, got)
     for cmd in ("sudo -u root claude mcp add a -- npx pkgH", "sudo --user=root -E claude mcp add a -- npx pkgH", "nice -n 5 claude mcp add a -- npx pkgH",
-                "sudo -u npm claude mcp add a -- npx pkgH", "sudo -Eu npm claude mcp add a -- npx pkgH", "sudo --user npm claude mcp add a -- npx pkgH",
+                "sudo -Eu root claude mcp add a -- npx pkgH", "sudo --user root claude mcp add a -- npx pkgH",
+                "sudo -u npm claude mcp add a -- npx pkgH", "sudo -Eu npm claude mcp add a -- npx pkgH", "nice -5 claude mcp add a -- npx pkgH",
+                "sudo --preserve-env=PATH claude mcp add a -- npx pkgH", "time -p claude mcp add a -- npx pkgH",
                 "env PATH=/x/npx claude mcp add a -- npx pkgH", "sudo env -i FOO=1 nice -n 5 claude mcp add a -- npx pkgH", "sudo -- claude mcp add a -- npx pkgH", "sudo -S claude mcp add a -- npx pkgH"):
         got = si.install_targets(cmd)
         assert len(got) == 1 and got[0][1].endswith("pkgH"), (cmd, got)
@@ -1865,6 +1867,11 @@ def test_hook():
     for cmd in ("sudo --us root claude mcp add a -- npx pkgH", "env -iS 'x' claude mcp add a -- npx pkgH", "sudo -X weird claude mcp add a -- npx pkgH"):
         got = si.install_targets(cmd)  # an option the lists get wrong is reported, not passed in silence
         assert got and got[0][0] in ("mcp", "unknown"), (cmd, got)
+    for cmd in ("sudo --us npm claude mcp add a -- npx pkgH", "sudo -X npm claude mcp add a -- npx pkgH", "env -L npm claude mcp add a -- npx pkgH x"):
+        got = si.install_targets(cmd)  # an option it doesn't know: can't be sure which word is the program, so it says so
+        assert got and got[0][0] in ("unknown", "mcp"), (cmd, got)
+    assert si.install_targets("sudo --us npm claude mcp add a -- npx pkgH")[0][0] == "unknown"
+    assert si.install_targets("sudo -u root npm i -g some-mcp")[0] == ("mcp", "some-mcp")
     assert si.install_targets("grep claude notes.txt") == [] and si.install_targets("sudo grep claude notes.txt")[0][0] == "unknown"
     assert [k for k, _ in si.install_targets("""claude mcp add-json a '{"command":"npx","args":5}'""")] == ["unknown"]  # no crash
     real = si.segment_targets
