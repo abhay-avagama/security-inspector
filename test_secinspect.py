@@ -1854,9 +1854,13 @@ def test_hook():
                 "sh -c \"bash -c 'claude mcp add a -- npx pkgG'\"", """claude mcp add-json a '{"command":"npx","args":["-y","pkgG"]}'"""):
         got = si.install_targets(cmd)
         assert len(got) == 1 and got[0][0] == "mcp" and got[0][1].endswith("pkgG"), (cmd, got)
-    for cmd in ("sudo -u root claude mcp add a -- npx pkgH", "sudo --user=root -E claude mcp add a -- npx pkgH", "nice -n 5 claude mcp add a -- npx pkgH"):
+    for cmd in ("sudo -u root claude mcp add a -- npx pkgH", "sudo --user=root -E claude mcp add a -- npx pkgH", "nice -n 5 claude mcp add a -- npx pkgH",
+                "sudo -u npm claude mcp add a -- npx pkgH", "sudo -Eu npm claude mcp add a -- npx pkgH", "sudo --user npm claude mcp add a -- npx pkgH",
+                "env PATH=/x/npx claude mcp add a -- npx pkgH", "sudo env -i FOO=1 nice -n 5 claude mcp add a -- npx pkgH", "sudo -- claude mcp add a -- npx pkgH", "sudo -S claude mcp add a -- npx pkgH"):
         got = si.install_targets(cmd)
         assert len(got) == 1 and got[0][1].endswith("pkgH"), (cmd, got)
+    assert [k for k, _ in si.install_targets("""env -S 'claude mcp add a -- npx pkgH'""")] == ["unknown"]
+    assert si.install_targets("sudo -u root ls") == [] and si.install_targets("FOO=1") == []
     assert [k for k, _ in si.install_targets("""claude mcp add-json a '{"command":"npx","args":5}'""")] == ["unknown"]  # no crash
     real = si.segment_targets
     si.segment_targets = lambda seg, depth: 1 / 0 if seg[0] == "boom" else real(seg, depth)

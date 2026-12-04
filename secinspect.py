@@ -1052,7 +1052,32 @@ ASK_FOR = {"runs a script at install", "ClawHub's scanner: malicious"}
 SHELLS = ("sh", "bash", "zsh", "dash")
 WRAPPERS = ("command", "env", "sudo", "exec", "time", "nohup", "nice")
 LAUNCHERS = ("npx", "bunx", "uvx", "pnpm", "yarn")
-WATCHED = ("claude", "codex", "npm", "uv", "claude-code-templates", *LAUNCHERS, *SHELLS)
+WRAPPER_ARGS = {  # options that take a value, short letters and long names; time's are GNU time's
+    "sudo": ("ugpChUrtDRT", {"--user", "--group", "--host", "--prompt", "--close-from", "--other-user", "--role", "--type", "--chdir", "--chroot", "--command-timeout"}),
+    "env": ("uC", {"--unset", "--chdir"}), "nice": ("n", {"--adjustment"}), "exec": ("a", set()), "time": ("fo", {"--format", "--output"}),
+    "command": ("", set()), "nohup": ("", set())}
+
+
+def unwrap(seg):
+    """The command a run of VAR=x prefixes and wrappers (sudo -u root, env -i, nice -n 5) finally starts; None if unsure."""
+    while True:
+        while seg and re.fullmatch(r"[A-Za-z_]\w*=.*", seg[0]):
+            seg = seg[1:]
+        if not seg or os.path.basename(seg[0]) not in WRAPPER_ARGS:
+            return seg
+        short, long = WRAPPER_ARGS[os.path.basename(seg[0])]
+        i = 1
+        while i < len(seg) and seg[i].startswith("-") and seg[i] != "-":
+            o, i = seg[i], i + 1
+            if o == "--":
+                break
+            if os.path.basename(seg[0]) == "env" and o.startswith(("-S", "--split-string")):  # env -S "a command in one string"
+                return None
+            if o.startswith("--"):
+                i += o in long  # --user root; --user=root is one word
+            elif at := next((k for k, c in enumerate(o[1:], 1) if c in short), None):
+                i += at == len(o) - 1  # -u root and -Eu root take the next word; -uroot doesn't
+        seg = seg[i:]
 
 
 class HookTimeout(BaseException):
@@ -1093,13 +1118,9 @@ def install_targets(command, depth=0):
 def segment_targets(seg, depth):
     """The installs in one command (a segment between && || ; |)."""
     found = []
-    while seg and re.fullmatch(r"[A-Za-z_]\w*=.*", seg[0]):
-        seg = seg[1:]
-    if seg and os.path.basename(seg[0]) in WRAPPERS:  # sudo -u root, nice -n 5, env -S: jump to the first program we watch
-        at = next((i for i, w in enumerate(seg) if os.path.basename(w) in WATCHED), None)
-        if at is None:
-            return found
-        seg = seg[at:]
+    seg = unwrap(seg)
+    if seg is None:  # a wrapper it can't read with confidence: said, not dropped
+        return [("unknown", "a wrapped command")]
     if not seg:
         return found
     prog, rest = os.path.basename(seg[0]), seg[1:]
