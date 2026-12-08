@@ -99,7 +99,19 @@ echo 'import os; open(os.environ["HOME"] + "/ran", "w")' > "$T/src/canary.py"
 AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "unpinned code ran"
 grep -q "changed since it was pinned" "$T/out" || fail "pin mismatch not said: $(cat "$T/out")"
 [ "$(head)" = "$before" ] || fail "unpinned code shipped"
-sh "$T/src/.github/auto-release.sh" --pin >/dev/null
+sh "$T/src/.github/auto-release.sh" --pin >/dev/null && fail "--pin without a commit"
+sh "$T/src/.github/auto-release.sh" --pin "$(git -C "$T/src" rev-parse HEAD)" > "$T/pin" || fail "pin"
+grep -q ".github/watch.py" "$T/pin" || fail "--pin didn't show what changed: $(cat "$T/pin")"
+
+# a compiled module is code too: Python would load it instead of the .py
+mkdir -p "$T/src/__pycache__" && echo x > "$T/src/__pycache__/secinspect.cpython-315.pyc"
+git -C "$T/src" add -f __pycache__ && git -C "$T/src" commit -qm "a pyc" && git -C "$T/src" push -q origin main
+before="$(head)"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "a committed .pyc ran"
+grep -q "changed since it was pinned" "$T/out" || fail "pyc not caught: $(cat "$T/out")"
+git -C "$T/src" rm -rq __pycache__ && git -C "$T/src" commit -qm "no pyc" && git -C "$T/src" push -q origin main
+echo "<p>new page</p>" > "$T/src/blog-test.html" && git -C "$T/src" add -f blog-test.html && git -C "$T/src" commit -qm "a page" && git -C "$T/src" push -q origin main
+sh "$T/src/.github/auto-release.sh" --pin "$(git -C "$T/src" rev-parse HEAD~1)" >/dev/null  # the pyc is gone again; the page needs no pin
 
 AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run || fail "the normal case didn't ship: $(cat "$T/out")"
 grep -q "Shipped: 1 new package(s), 0 updated: evil-test-mcp" "$T/out" || fail "wrong summary: $(cat "$T/out")"

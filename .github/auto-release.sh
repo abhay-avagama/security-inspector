@@ -25,18 +25,26 @@ say() {  # the log line, and a notification on the Mac (none in tests)
 }
 
 # The code this job runs (watch.py, changelog.py, the tests, the gate) comes from origin/main, on the Mac where the key
-# can be loaded. So it runs only code pinned by a person: --install pins origin/main, and sign-release.sh pins each
-# release it pushes. Anything else on main that would run (*.py, *.sh, run, .github/) stops the job before it runs.
-code_id() { $GIT -C "$REPO" ls-tree -r "$1" | awk -F'\t' '$2 ~ /\.(py|sh)$/ || $2 == "run" || $2 ~ /^\.github\//' | /usr/bin/shasum -a 256 | cut -d' ' -f1; }
-pin() {  # pin REV's code, and run REV's copy of this script from now on
+# can be loaded. So it runs only a tree a person pinned: --install pins the origin/main you last fetched, sign-release.sh
+# pins each release it pushes. Every tracked file counts except formats Python and sh never load (a .pyc in
+# __pycache__ or a .so beside secinspect.py would run), so any other change on main stops the job before it runs.
+pinned_files() { $GIT -C "$REPO" ls-tree -r "$1" | awk -F'\t' '$2 !~ /\.(html|xml|md|txt|json|sig|css|svg|png|jpe?g|webp|gif|ico)$/ && $2 != "CNAME" && $2 != "LICENSE"'; }
+code_id() { pinned_files "$1" | /usr/bin/shasum -a 256 | cut -d' ' -f1; }
+pin() {  # pin exactly REV, and run REV's copy of this script from now on
   $GIT -C "$REPO" fetch -q origin
   rev="$($GIT -C "$REPO" rev-parse --verify "$1^{commit}")"
+  if [ -f "$BASE/pinned_rev" ]; then
+    echo "Pinned files changed since $(cut -c1-7 "$BASE/pinned_rev"):"
+    pinned_files "$(cat "$BASE/pinned_rev")" > "$BASE/was"; pinned_files "$rev" | diff "$BASE/was" - | sed -n 's/^> [^\t]*\t/  /p'; rm -f "$BASE/was"
+  fi
   code_id "$rev" > "$BASE/pinned"
+  echo "$rev" > "$BASE/pinned_rev"
   $GIT -C "$REPO" show "$rev:.github/auto-release.sh" > "$BASE/auto-release.sh"
   echo "Pinned the code at $(echo "$rev" | cut -c1-7)"
 }
 if [ "${1:-}" = "--pin" ]; then
-  pin "${2:-origin/main}"
+  [ -n "${2:-}" ] || { echo "Usage: sh .github/auto-release.sh --pin COMMIT   (the commit you checked, not a branch name)"; exit 1; }
+  pin "$2"
   exit 0
 fi
 
@@ -49,7 +57,7 @@ if [ "${1:-}" = "--install" ]; then
   mkdir -p "$BASE"
   [ -d "$REPO/.git" ] || $GIT clone -q "$($GIT -C "$src" remote get-url origin)" "$REPO"
   cp "$src/.github/pre-push" "$REPO/.git/hooks/pre-push" && chmod +x "$REPO/.git/hooks/pre-push"
-  pin origin/main  # also copies this script out of the clone: the clone is reset under it every run
+  pin "$($GIT -C "$src" rev-parse origin/main)"  # what you last fetched, not whatever is on GitHub this second
   plist="$HOME/Library/LaunchAgents/$LABEL.plist"
   mkdir -p "$(dirname "$plist")"
   "$py" -I - "$plist" "$BASE" "$py" <<'EOF'
@@ -86,7 +94,7 @@ STEP="fetching origin"
 cd "$REPO"
 $GIT fetch -q origin
 if [ "$(code_id origin/main)" != "$(cat "$BASE/pinned" 2>/dev/null)" ]; then  # before any code from the repo runs
-  say "Needs you: code on main changed since it was pinned. Check it, then: sh .github/auto-release.sh --pin"
+  say "Needs you: code on main changed since it was pinned. Check it, then: sh .github/auto-release.sh --pin <commit>"
   SAID=1
   exit 1
 fi
