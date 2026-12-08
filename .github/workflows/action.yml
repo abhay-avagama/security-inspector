@@ -15,6 +15,7 @@ jobs:
         with:
           fetch-depth: 2  # to see whether this push changed the release
       - run: python3 test_secinspect.py
+      - run: python3 .github/test_release_gate.py  # the rules an unattended data release must pass
       - run: python3 .github/home-check.py  # a real run on a made-up home folder
       - run: python3 changelog.py --check  # page and feed match changelog.json
       - name: Release signatures match the files (once signing has started)

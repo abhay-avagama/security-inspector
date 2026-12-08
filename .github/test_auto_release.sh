@@ -1,0 +1,92 @@
+#!/bin/sh
+# sh .github/test_auto_release.sh: auto-release.sh end to end against a local bare repo, with a throwaway key.
+# The real signing key, the real LaunchAgents folder and GitHub are never touched: HOME is a temp folder.
+set -eu
+src="$(cd "$(dirname "$0")/.." && pwd)"
+py="$(command -v python3)"
+T="$(mktemp -d)"
+REAL_SOCK="${SSH_AUTH_SOCK:-}"
+trap '[ -n "${KEEP:-}" ] && echo "kept $T" || rm -rf "$T"' EXIT
+export HOME="$T/home" AMIAFFECTED_QUIET=1 AMIAFFECTED_PY="$py" AMIAFFECTED_KEY="$T/home/.ssh/test_key" AMIAFFECTED_TEST_KEY_LOAD=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+mkdir -p "$HOME/.ssh"
+ssh-keygen -q -t ed25519 -N "" -C test -f "$AMIAFFECTED_KEY"
+fail() { echo "FAIL: $1"; exit 1; }
+
+# a stand-in for GitHub: this checkout, pinned to the throwaway key, stamped and signed, as origin/main
+git clone -q --bare "$src" "$T/origin.git"
+git clone -q "$T/origin.git" "$T/src"
+cd "$T/src"
+git checkout -q -B main
+cp "$src/.github/auto-release.sh" "$src/.github/release_gate.py" "$src/.github/pre-push" .github/  # the versions under test
+"$py" - "$(cat "$AMIAFFECTED_KEY.pub")" <<'EOF'
+import re, sys
+s = open("secinspect.py").read()
+assert re.search(r'^SIGNING_KEY = "[^"]*"', s, re.M)
+open("secinspect.py", "w").write(re.sub(r'^SIGNING_KEY = "[^"]*"', f'SIGNING_KEY = "{" ".join(sys.argv[1].split()[:2])}"', s, count=1, flags=re.M))
+EOF
+"$py" -B changelog.py >/dev/null
+rm -f secinspect.py.sig advisories.json.sig
+ssh-keygen -q -Y sign -n amiaffected -f "$AMIAFFECTED_KEY" secinspect.py advisories.json
+git add -A && git commit -q -m "test origin" && git push -q -f origin main
+cp secinspect.py.sig "$T/script.sig"
+sh .github/auto-release.sh --install >/dev/null
+[ -f "$HOME/Library/LaunchAgents/now.amiaffected.release.plist" ] || fail "no plist"
+run() { sh "$HOME/.local/share/amiaffected-release/auto-release.sh" >"$T/out" 2>&1; }
+head() { git --git-dir="$T/origin.git" rev-parse main; }
+
+# a fake refresh: change agent_feed the way watch.py would
+cat > "$T/feed.py" <<'EOF'
+import json, sys, datetime
+text = open("advisories.json").read()
+a = json.loads(text)
+f = a["agent_feed"]
+if sys.argv[1] == "add":
+    f["packages"].append({"ecosystem": "npm", "package": "evil-test-mcp", "advisories": [{"id": "MAL-2026-9", "osv": "MAL-2026-9",
+                          "severity": "MALICIOUS", "ranges": [["1.0.0", "1.0.0", "last"]], "summary": "Malicious code in evil-test-mcp (npm)"}]})
+elif sys.argv[1] == "remove":
+    f["packages"].pop(0)
+if sys.argv[1] != "none":
+    f["checked"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sys.path.insert(0, ".github")
+    import watch
+    start, end = text.index('\n  "agent_feed": '), text.index('\n  "eol": ')
+    open("advisories.json", "w").write(text[:start] + '\n  "agent_feed": ' + watch.feed_block(f) + "," + text[end:])
+EOF
+
+before="$(head)"
+agents="$(pgrep -x ssh-agent | sort)"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run || fail "nothing new should exit 0: $(cat "$T/out")"
+[ "$(head)" = "$before" ] || fail "nothing new pushed something"
+grep -q "nothing new" "$T/out" || fail "no log line"
+
+AMIAFFECTED_TEST_REFRESH="$T/feed.py remove" run && fail "a removal shipped"
+grep -q "removed or renamed" "$T/out" || fail "gate reason missing: $(cat "$T/out")"
+[ "$(head)" = "$before" ] || fail "a refused change reached origin"
+
+mv "$AMIAFFECTED_KEY" "$T/away"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "shipped without a key: $(cat "$T/out")"
+grep -q "loading the key" "$T/out" || fail "key failure not said: $(cat "$T/out")"
+[ "$(head)" = "$before" ] || fail "unsigned change reached origin"
+mv "$T/away" "$AMIAFFECTED_KEY"
+
+printf '#!/bin/sh\nexit 1\n' > "$T/origin.git/hooks/pre-receive" && chmod +x "$T/origin.git/hooks/pre-receive"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "a rejected push said shipped"
+grep -q "pushing" "$T/out" || fail "push failure not said: $(cat "$T/out")"
+rm "$T/origin.git/hooks/pre-receive"
+
+AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run || fail "the normal case didn't ship: $(cat "$T/out")"
+grep -q "Shipped: 1 new package(s), 0 updated: evil-test-mcp" "$T/out" || fail "wrong summary: $(cat "$T/out")"
+[ "$(head)" != "$before" ] || fail "nothing pushed"
+d="$T/check"; mkdir "$d"
+for f in secinspect.py secinspect.py.sig advisories.json advisories.json.sig; do git --git-dir="$T/origin.git" show "main:$f" > "$d/$f"; done
+cmp -s "$d/secinspect.py.sig" "$T/script.sig" || fail "the script's signature changed"
+grep -q evil-test-mcp "$d/advisories.json" || fail "the new package isn't in origin"
+(cd "$T/src" && "$py" -B -c "import sys, secinspect as s; sys.exit(0 if s.release_signed(sys.argv[1]) else 1)" "$d") || fail "origin's files don't verify"
+git --git-dir="$T/origin.git" log -1 --format=%s main | grep -q "^Data release (auto)" || fail "commit message"
+
+if [ -n "$REAL_SOCK" ]; then  # the key never went into the agent everyone else uses
+  SSH_AUTH_SOCK="$REAL_SOCK" ssh-add -L 2>/dev/null | grep -qF "$(cut -d' ' -f2 "$AMIAFFECTED_KEY.pub")" && fail "the key is in the shared agent"
+fi
+[ "$(pgrep -x ssh-agent | sort)" = "$agents" ] || fail "an ssh-agent was left running"
+echo ok

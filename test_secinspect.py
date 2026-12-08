@@ -1023,7 +1023,6 @@ def test_agent_inventory():
             assert "published with malicious code (MAL-2)" in si.feed_row("n", "/p", "p", "npm", "p", "")[4]
         finally:
             si.AGENT_FEED = feed
-        assert w.agent_feed_candidates(pk, pk) == [] and "x-mcp CVE-2026-9" in w.agent_feed_candidates([], pk)[0]["title"]
         with tempfile.TemporaryDirectory() as t:  # the block is rewritten in place and the file still parses, eol untouched
             shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "advisories.json"), t)
             w.refresh_agent_feed(pk, os.path.join(t, "advisories.json"))

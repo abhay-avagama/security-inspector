@@ -466,6 +466,13 @@ advisory in `source`. Each release is signed by the maintainer before it goes ou
 and CI fails if a `.sig` doesn't match its file. Every 6 hours a scheduled job also checks the files
 the site is serving and opens an issue if they don't verify.
 
+New malicious and vulnerable MCP packages from OSV ship on their own: every 6 hours the maintainer's Mac
+refreshes the agent feed in a clean copy of the repo and runs [`.github/release_gate.py`](.github/release_gate.py),
+which lets a change through only if it adds to the feed (new packages, advisories or ranges) and touches nothing
+else: no other file, no other part of `advisories.json`, nothing removed, narrowed or downgraded, no real package
+newly called malicious, at most 25 packages. Only then is `advisories.json` signed, with the same offline key, and
+pushed. Anything the gate holds back, and every change to the script, is signed by hand as before.
+
 The same job looks for CVEs the tool doesn't check yet and opens a `queue` issue for each: newly
 exploited ones from CISA's KEV list, new ones in the cve.now feed for every tech already tracked, and
 zero-days, which are bugs the vendor's own release notes say are exploited (Chrome Releases, Apple

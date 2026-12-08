@@ -469,20 +469,6 @@ def refresh_agent_feed(packages, path=ADVISORIES_JSON):
         fh.write(text[:start] + '\n  "agent_feed": ' + feed_block(feed) + "," + text[end:])
 
 
-def agent_feed_candidates(current, packages):
-    """A draft PR when OSV's advisories for the watched agent packages differ from the signed feed."""
-    ids = lambda ps: {(p["ecosystem"], p["package"], a["id"]) for p in ps for a in p["advisories"]}
-    if packages == current:
-        return []
-    new = sorted(ids(packages) - ids(current))
-    key = hashlib.sha256(json.dumps(packages, sort_keys=True).encode()).hexdigest()[:8]
-    what = "; ".join(f"{n} {i}" for _, n, i in new[:4]) + (f" and {len(new) - 4} more" if len(new) > 4 else "") if new else "ranges or severities changed"
-    return [{"cve": f"Agent feed {key}", "title": f"MCP server and agent advisories changed: {what}",
-             "why": "OSV lists advisories for watched agent packages that the signed feed doesn't have, or has differently.",
-             "detail": "The PR runs `python3 .github/watch.py --refresh-agent-feed`. Check the diff: new packages, ranges and severities.",
-             "fix": "", "source": "https://osv.dev", "apply": lambda: refresh_agent_feed(packages)}]
-
-
 # Skills ClawHub's own scanner calls malicious. OpenClaw publishes every public ClawHub skill's scan results weekly as a
 # Hugging Face dataset (MIT); each row carries the SKILL.md text, so installed copies are matched by its hash, not by a
 # name anyone can reuse. Only ClawScan "malicious" at "high" confidence is kept: in a read of samples, medium confidence
@@ -633,10 +619,7 @@ def main(argv):
     except Exception as e:
         print(f"skip Electron releases: {e}", file=sys.stderr)
     cands += eol_candidates(ADVISORIES["eol"]["products"], eol_apis())
-    try:
-        cands += agent_feed_candidates(ADVISORIES["agent_feed"]["packages"], agent_feed(with_malicious(ADVISORIES["agent_feed"]["watch"], malicious_listing())))
-    except Exception as e:
-        print(f"skip agent feed: {e}", file=sys.stderr)
+    # the agent feed is no longer a PR here: the maintainer's Mac refreshes, gates, signs and ships it (.github/auto-release.sh)
     try:
         snapshot = get(SKILL_MANIFEST)["snapshot_id"]
         if snapshot != ADVISORIES["skill_flags"].get("snapshot"):  # weekly; the big file is read only when it changed
