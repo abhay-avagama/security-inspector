@@ -40,3 +40,6 @@ echo; echo "About to push:"; git --no-pager log --oneline origin/main..HEAD
 printf "Push to GitHub? [y/N] "; read -r a
 [ "$a" = y ] || [ "$a" = Y ] || { echo "Not pushed."; exit 0; }
 git push
+if [ -f "$HOME/.local/share/amiaffected-release/pinned" ]; then  # the unattended data job runs only code a person pushed
+  sh .github/auto-release.sh --pin "$(git rev-parse HEAD)"
+fi

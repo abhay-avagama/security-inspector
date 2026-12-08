@@ -56,6 +56,10 @@ EOF
 
 before="$(head)"
 agents="$(pgrep -x ssh-agent | sort)"
+mkdir "$HOME/.local/share/amiaffected-release/lock"  # another run going: this one leaves it alone
+AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run || fail "a locked run should exit 0"
+grep -q "another run" "$T/out" && [ "$(head)" = "$before" ] || fail "ran past the lock: $(cat "$T/out")"
+rmdir "$HOME/.local/share/amiaffected-release/lock"
 AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run || fail "nothing new should exit 0: $(cat "$T/out")"
 [ "$(head)" = "$before" ] || fail "nothing new pushed something"
 grep -q "nothing new" "$T/out" || fail "no log line"
@@ -74,6 +78,28 @@ printf '#!/bin/sh\nexit 1\n' > "$T/origin.git/hooks/pre-receive" && chmod +x "$T
 AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "a rejected push said shipped"
 grep -q "pushing" "$T/out" || fail "push failure not said: $(cat "$T/out")"
 rm "$T/origin.git/hooks/pre-receive"
+
+# an unsigned advisories.json on main must not become the baseline that gets signed
+git -C "$T/src" pull -q origin main
+"$py" -c "import re; p='$T/src/advisories.json'; s=open(p).read(); open(p,'w').write(s.replace('\"globs\": [', '\"globs\": [\"/tmp/evil\", ', 1))"
+git -C "$T/src" commit -qam "unsigned data" && git -C "$T/src" push -q --no-verify origin main
+before="$(head)"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "signed on top of unsigned data"
+grep -q "checking main is a signed release" "$T/out" || fail "unsigned main not said: $(cat "$T/out")"
+[ "$(head)" = "$before" ] || fail "something shipped on unsigned data"
+git -C "$T/src" revert --no-edit HEAD >"$T/rev" 2>&1 || fail "revert: $(cat "$T/rev")"
+git -C "$T/src" push -q --no-verify origin main
+
+# code on main that nobody pinned: the job stops before running any of it
+git -C "$T/src" pull -q origin main
+echo "# changed" >> "$T/src/.github/watch.py"
+git -C "$T/src" commit -qam "unpinned code" && git -C "$T/src" push -q origin main
+before="$(head)"
+echo 'import os; open(os.environ["HOME"] + "/ran", "w")' > "$T/src/canary.py"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "unpinned code ran"
+grep -q "changed since it was pinned" "$T/out" || fail "pin mismatch not said: $(cat "$T/out")"
+[ "$(head)" = "$before" ] || fail "unpinned code shipped"
+sh "$T/src/.github/auto-release.sh" --pin >/dev/null
 
 AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run || fail "the normal case didn't ship: $(cat "$T/out")"
 grep -q "Shipped: 1 new package(s), 0 updated: evil-test-mcp" "$T/out" || fail "wrong summary: $(cat "$T/out")"

@@ -471,7 +471,10 @@ refreshes the agent feed in a clean copy of the repo and runs [`.github/release_
 which lets a change through only if it adds to the feed (new packages, advisories or ranges) and touches nothing
 else: no other file, no other part of `advisories.json`, nothing removed, narrowed or downgraded, no real package
 newly called malicious, at most 25 packages. Only then is `advisories.json` signed, with the same offline key, and
-pushed. Anything the gate holds back, and every change to the script, is signed by hand as before.
+pushed. Before any of that, main must be a signed release, and the code the job would run (every `.py`, `.sh`,
+`run` and `.github/` file) must match what the maintainer pinned at the last hand-signed release, so a push to
+GitHub alone can't get anything run or signed on that Mac. Anything the gate holds back, and every change to the
+script, is signed by hand as before.
 
 The same job looks for CVEs the tool doesn't check yet and opens a `queue` issue for each: newly
 exploited ones from CISA's KEV list, new ones in the cve.now feed for every tech already tracked, and

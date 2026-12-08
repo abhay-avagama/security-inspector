@@ -24,6 +24,22 @@ say() {  # the log line, and a notification on the Mac (none in tests)
     -e 'end run' "Am I affected? release" "$1" >/dev/null 2>&1 || true
 }
 
+# The code this job runs (watch.py, changelog.py, the tests, the gate) comes from origin/main, on the Mac where the key
+# can be loaded. So it runs only code pinned by a person: --install pins origin/main, and sign-release.sh pins each
+# release it pushes. Anything else on main that would run (*.py, *.sh, run, .github/) stops the job before it runs.
+code_id() { $GIT -C "$REPO" ls-tree -r "$1" | awk -F'\t' '$2 ~ /\.(py|sh)$/ || $2 == "run" || $2 ~ /^\.github\//' | /usr/bin/shasum -a 256 | cut -d' ' -f1; }
+pin() {  # pin REV's code, and run REV's copy of this script from now on
+  $GIT -C "$REPO" fetch -q origin
+  rev="$($GIT -C "$REPO" rev-parse --verify "$1^{commit}")"
+  code_id "$rev" > "$BASE/pinned"
+  $GIT -C "$REPO" show "$rev:.github/auto-release.sh" > "$BASE/auto-release.sh"
+  echo "Pinned the code at $(echo "$rev" | cut -c1-7)"
+}
+if [ "${1:-}" = "--pin" ]; then
+  pin "${2:-origin/main}"
+  exit 0
+fi
+
 if [ "${1:-}" = "--install" ]; then
   src="$(cd "$(dirname "$0")/.." && pwd)"
   py="$(command -v python3 2>/dev/null || true)"
@@ -33,7 +49,7 @@ if [ "${1:-}" = "--install" ]; then
   mkdir -p "$BASE"
   [ -d "$REPO/.git" ] || $GIT clone -q "$($GIT -C "$src" remote get-url origin)" "$REPO"
   cp "$src/.github/pre-push" "$REPO/.git/hooks/pre-push" && chmod +x "$REPO/.git/hooks/pre-push"
-  cp "$src/.github/auto-release.sh" "$BASE/auto-release.sh"  # run from a copy: the clone is reset under it every run
+  pin origin/main  # also copies this script out of the clone: the clone is reset under it every run
   plist="$HOME/Library/LaunchAgents/$LABEL.plist"
   mkdir -p "$(dirname "$plist")"
   "$py" -I - "$plist" "$BASE" "$py" <<'EOF'
@@ -46,10 +62,11 @@ EOF
   echo "Installed. Python: $py. Clone: $REPO"
   echo "Start it:  launchctl bootstrap gui/$(id -u) $plist"
   echo "Run once:  launchctl kickstart gui/$(id -u)/$LABEL     Stop: launchctl bootout gui/$(id -u) $plist"
-  echo "Re-run --install after changing this script: the LaunchAgent runs the copy in $BASE"
+  echo "Code changes on main stop the job until pinned: sign-release.sh pins what it pushes; by hand: sh .github/auto-release.sh --pin"
   exit 0
 fi
 
+mkdir "$BASE/lock" 2>/dev/null || { echo "$(date -u +%FT%TZ) another run is going (or $BASE/lock is stale)"; exit 0; }
 STEP=start
 TMP="$(mktemp -d)"
 AGENT_PID=""
@@ -58,19 +75,28 @@ finish() {
   rc=$?
   [ -z "$AGENT_PID" ] || kill "$AGENT_PID" 2>/dev/null || true
   rm -rf "$TMP"
+  rmdir "$BASE/lock" 2>/dev/null || true
   [ "$rc" -eq 0 ] || [ -n "$SAID" ] || say "Needs you: $STEP failed (see $BASE/release.log)"
   exit "$rc"
 }
 trap finish EXIT
+trap 'exit 1' HUP INT TERM  # so finish runs when launchd stops the job
 
 STEP="fetching origin"
 cd "$REPO"
 $GIT fetch -q origin
+if [ "$(code_id origin/main)" != "$(cat "$BASE/pinned" 2>/dev/null)" ]; then  # before any code from the repo runs
+  say "Needs you: code on main changed since it was pinned. Check it, then: sh .github/auto-release.sh --pin"
+  SAID=1
+  exit 1
+fi
 $GIT checkout -q -B main origin/main
 $GIT reset -q --hard origin/main
 $GIT clean -qfdx
 $GIT archive origin/main | (cd "$TMP" && mkdir old && tar -x -C old)
 cp "$TMP/old/.github/release_gate.py" "$TMP/gate.py"  # the judge comes from origin/main, never from the tree it judges
+STEP="checking main is a signed release"  # an unsigned advisories.json on main would otherwise become the baseline we sign
+"$PY" -I -B -c "import sys; sys.path.insert(0, sys.argv[1]); import secinspect as s; sys.exit(0 if s.release_signed(sys.argv[1]) else 1)" "$TMP/old"
 
 STEP="refreshing the agent feed from OSV"
 # shellcheck disable=SC2086  # the test harness swaps in a fake refresh; the LaunchAgent never sets it
@@ -98,10 +124,10 @@ what="$(echo "$out" | sed 's/^ok: //')"
 
 STEP="signing"
 $GIT diff --quiet origin/main -- secinspect.py secinspect.py.sig run  # the script is never signed unattended
-agent="$(/usr/bin/ssh-agent -s -a "$TMP/agent.sock")"  # a private agent: the shared one (and any ssh -A session) never holds the key
+agent="$(/usr/bin/ssh-agent -s -t 120 -a "$TMP/agent.sock")"  # -t: even if this script is killed, the key goes in 2 minutes  # a private agent: the shared one (and any ssh -A session) never holds the key
 eval "$agent" >/dev/null
 AGENT_PID="$SSH_AGENT_PID"
-if [ -n "${AMIAFFECTED_TEST_KEY_LOAD:-}" ]; then /usr/bin/ssh-add -q "$KEY" 2>/dev/null || true; else /usr/bin/ssh-add -q --apple-load-keychain 2>/dev/null || true; fi
+if [ -n "${AMIAFFECTED_TEST_KEY_LOAD:-}" ]; then /usr/bin/ssh-add -q -t 120 "$KEY" 2>/dev/null || true; else /usr/bin/ssh-add -q -t 120 --apple-load-keychain 2>/dev/null || true; fi
 /usr/bin/ssh-add -L 2>/dev/null | grep -qF "$(cut -d' ' -f2 "$KEY.pub")" || { STEP="loading the key (run: ssh-add --apple-use-keychain $KEY)"; exit 1; }
 rm -f advisories.json.sig
 /usr/bin/ssh-keygen -q -Y sign -n amiaffected -f "$KEY.pub" advisories.json

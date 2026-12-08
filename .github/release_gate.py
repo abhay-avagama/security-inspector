@@ -60,7 +60,11 @@ def feed_problems(old, new, now):
         why.append(f"agent_feed.checked {c!r} is malformed, older than before, or in the future")
     key = lambda p: (p.get("ecosystem"), p.get("package"))
     olds, news = {key(p): p for p in old["packages"]}, {key(p): p for p in new["packages"]}
-    if len(news) != len(new["packages"]):
+    # secinspect takes the first entry whose package matches and whose ecosystem matches ignoring case, so "NPM" before
+    # "npm" would hide the real entry: exact ecosystems only, and no two entries the scanner could confuse
+    if any(p.get("ecosystem") not in ("npm", "PyPI") for p in new["packages"]):
+        why.append("an ecosystem other than npm or PyPI")
+    if len({(str(e).lower(), n) for e, n in news}) != len(new["packages"]):
         why.append("a package is listed twice")
     gone = [f"{e} {n}" for e, n in olds if (e, n) not in news]
     if gone:
@@ -73,6 +77,10 @@ def feed_problems(old, new, now):
             continue
         before = {a["id"]: a for a in olds.get(k, {"advisories": []})["advisories"]}
         after = {a.get("id"): a for a in p["advisories"]}
+        if len(after) != len(p["advisories"]):
+            why.append(f"{k[1]}: an advisory id is listed twice")
+        if not all(isinstance(v, str) for v in (p["ecosystem"], p["package"])):
+            why.append(f"{k[1]}: a name that isn't text")
         if k not in olds or before != after:
             changed += 1
         for i, a in before.items():
@@ -85,12 +93,15 @@ def feed_problems(old, new, now):
                 why.append(f"{k[1]}: advisory {i} lost a range")  # narrowing could hide a real hit
         for i, a in after.items():
             if set(a) != {"id", "osv", "severity", "ranges", "summary"} or not isinstance(a.get("ranges"), list) \
+                    or not all(isinstance(a[f], str) for f in ("id", "osv", "severity", "summary")) \
+                    or a["severity"] not in ("MALICIOUS", "CRITICAL", "HIGH", "MODERATE", "LOW", "") \
                     or not all(isinstance(r, list) and 2 <= len(r) <= 3 and all(isinstance(v, str) for v in r) for r in a["ranges"]):
                 why.append(f"{k[1]}: advisory {i} has an unexpected shape")
             elif len(a["summary"]) > MAX_SUMMARY:
                 why.append(f"{k[1]}: advisory {i} summary is too long")
-            elif i not in before and a["severity"] == "MALICIOUS" and k in watched:
-                why.append(f"{k[1]} is a watched (real) package newly called malicious: check it by hand")
+            elif k in watched and a["severity"] in ("MALICIOUS", "CRITICAL", "HIGH") and (i not in before or a != before[i]):
+                why.append(f"{k[1]} is a watched (real) package with a new or wider {a['severity']} advisory, which makes it "
+                           "AFFECTED for everyone who runs it: check it by hand")
     if changed > MAX_CHANGED:
         why.append(f"{changed} packages added or changed, more than {MAX_CHANGED}")
     return why

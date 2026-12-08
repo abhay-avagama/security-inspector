@@ -80,6 +80,12 @@ def main():
     refused(lambda n: pkgs(n).clear(), "removed or renamed")  # an OSV outage that empties the feed
     watched = REAL["agent_feed"]["watch"]["npm"][0]
     refused(lambda n: pkgs(n).append(bad(watched)), "watched (real) package")
+    refused(lambda n: pkgs(n).append(bad(watched, mal=False)), "watched (real) package")  # a new HIGH is AFFECTED too
+    wp = next(p for p in REAL["agent_feed"]["packages"] if p["package"] in REAL["agent_feed"]["watch"].get(p["ecosystem"], [])
+              and p["advisories"][0]["severity"] in ("CRITICAL", "HIGH"))["package"]
+    refused(lambda n: next(p for p in pkgs(n) if p["package"] == wp)["advisories"][0]["ranges"].append(["0", ""]), "watched (real) package")
+    first = REAL["agent_feed"]["packages"][0]
+    refused(lambda n: pkgs(n).insert(0, {**first, "ecosystem": first["ecosystem"].upper(), "advisories": []}), "ecosystem other than")
     refused(lambda n: pkgs(n).extend(bad(f"m{i}-mcp") for i in range(26)), "more than 25")
     refused(lambda n: n["agent_feed"].update(checked="9999-01-01T00:00:00Z"), "in the future")
     refused(lambda n: n["agent_feed"].update(checked="2026-12-01T00:00:00Z"), "older than before")
@@ -92,6 +98,9 @@ def main():
     refused(lambda n: pkgs(n).append({**bad("shape-mcp"), "extra": 1}), "unexpected shape")
     refused(lambda n: pkgs(n).append({**bad("rng-mcp"), "advisories": [{**bad("rng-mcp")["advisories"][0], "ranges": [[1, 2]]}]}), "unexpected shape")
     refused(lambda n: pkgs(n).extend([bad("dup-mcp"), bad("dup-mcp")]), "twice")
+    refused(lambda n: pkgs(n).append({**bad("dupid-mcp"), "advisories": bad("dupid-mcp")["advisories"] * 2}), "listed twice")
+    refused(lambda n: pkgs(n).append({**bad("sev-mcp"), "advisories": [{**bad("sev-mcp")["advisories"][0], "severity": "ok"}]}), "unexpected shape")
+    refused(lambda n: pkgs(n).append({**bad("typ-mcp"), "advisories": [{**bad("typ-mcp")["advisories"][0], "summary": 5}]}), "unexpected shape")
     print("ok")
 
 
