@@ -138,7 +138,9 @@ grep -q evil-test-mcp "$d/advisories.json" || fail "the new package isn't in ori
 git --git-dir="$T/origin.git" log -1 --format=%s main | grep -q "^Data release (auto)" || fail "commit message"
 
 # the push landed but the job died before recording it: its own last commit still counts
-[ -s "$HOME/.local/share/amiaffected-release/shipped_sha" ] || fail "the job didn't record its own commit"
+[ -e "$HOME/.local/share/amiaffected-release/shipped_sha" ] && fail "a recorded push left shipped_sha behind"
+data_id_now() { git --git-dir="$T/origin.git" show main:advisories.json | shasum -a 256 | cut -d' ' -f1; }
+data_id_now > "$HOME/.local/share/amiaffected-release/shipped_sha"  # as if the job died between push and record
 echo junk > "$HOME/.local/share/amiaffected-release/data_sha"
 AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run || fail "an unrecorded push of its own blocked the job: $(cat "$T/out")"
 rm "$HOME/.local/share/amiaffected-release/data_sha"
@@ -155,6 +157,14 @@ AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "an old signed advisories.
 grep -q "isn't the one last pinned" "$T/out" || fail "replay not said: $(cat "$T/out")"
 [ "$(head)" = "$before" ] || fail "the replay shipped"
 sh "$T/src/.github/auto-release.sh" --pin "$before" > "$T/pin" && fail "pinned an older advisories.json"
+# the job's own last file, put back after a newer hand release, is a replay too
+shipped="$(git --git-dir="$T/origin.git" rev-parse main~1)"  # the job's ship, before "old signed data"
+git -C "$T/src" checkout -q "$shipped" -- advisories.json advisories.json.sig
+git -C "$T/src" commit -qm "the job's own older file" && git -C "$T/src" push -q origin main
+git --git-dir="$T/origin.git" show main:advisories.json | shasum -a 256 | cut -d' ' -f1 > "$HOME/.local/share/amiaffected-release/shipped_sha"  # stale record
+sh "$T/src/.github/auto-release.sh" --pin "$(git -C "$T/src" rev-parse HEAD~2)" >/dev/null 2>&1 || true  # a person pins: clears it
+[ -e "$HOME/.local/share/amiaffected-release/shipped_sha" ] && fail "--pin left shipped_sha behind"
+before="$(head)"
 # a clone that already holds unpinned data (it was cloned after the replay landed) doesn't make it trusted
 git -C "$HOME/.local/share/amiaffected-release/repo" fetch -q && git -C "$HOME/.local/share/amiaffected-release/repo" checkout -q -f -B main origin/main
 AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "a replay in the clone's HEAD was trusted"

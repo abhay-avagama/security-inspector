@@ -50,6 +50,7 @@ pin() {  # pin exactly REV, and run REV's copy of this script from now on
   fi
   code_id "$rev" > "$BASE/pinned"
   data_id "$rev" > "$BASE/data_sha"
+  rm -f "$BASE/shipped_sha"  # a person's pin supersedes anything the job committed before it
   echo "$rev" > "$BASE/pinned_rev"
   $GIT -C "$REPO" show "$rev:.github/auto-release.sh" > "$BASE/auto-release.sh"
   echo "Pinned the code at $(echo "$rev" | cut -c1-7)"
@@ -172,4 +173,5 @@ data_id HEAD > "$BASE/shipped_sha"
 STEP="pushing (someone else may have pushed first; the next run tries again)"
 $GIT push -q origin main
 data_id HEAD > "$BASE/data_sha"
+rm -f "$BASE/shipped_sha"  # only ever covers the one push that may not have been recorded
 say "Shipped: $what"
