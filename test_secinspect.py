@@ -35,10 +35,9 @@ def test_versions():
     assert status("Node.js", (26, 7, 0)) == "AFFECTED"
     assert status("Node.js", (20, 19, 2)) == "AFFECTED"  # EOL
     assert status("Node.js", (24, 22, 1)) == "AFFECTED"  # before the Nov 11 2026 release
-    assert status("Node.js", (24, 22, 3)) == "OK"
-    assert status("Node.js", (26, 13, 1)) == "OK"
+    assert status("Node.js", (24, 22, 3)) == "AFFECTED" and status("Node.js", (26, 13, 1)) == "AFFECTED"  # fixed Nov 11, not Dec 9
     assert status("Node.js", (22, 23, 4)) == "AFFECTED"
-    assert status("GitLab", (19, 6, 2)) == "OK" and status("GitLab", (19, 5, 9)) == "OK" and status("GitLab", (19, 4, 11)) == "OK"
+    assert status("GitLab", (19, 6, 2)) == "AFFECTED" and status("GitLab", (19, 4, 11)) == "AFFECTED"  # 25 Nov fixes, not 9 Dec
     assert status("GitLab", (19, 6, 0)) == "AFFECTED" and status("GitLab", (19, 6, 1)) == "AFFECTED"  # 20 Nov Ruby, 25 Nov release
     assert status("GitLab", (19, 5, 8)) == "AFFECTED" and status("GitLab", (19, 4, 10)) == "AFFECTED" and status("GitLab", (19, 3, 10)) == "AFFECTED"
     assert status("GitLab", (19, 2, 9)) == "AFFECTED" and status("GitLab", (18, 11, 13)) == "AFFECTED"  # no fix for the git overflow
@@ -210,10 +209,12 @@ def test_distro():
     # ponytail: Oracle's own 8.0.46 (8.0.46-1ubuntu24.04) sorts above Ubuntu's patched build and reads OK; Oracle ships no 8.0 fixes
     assert st("MySQL", "ubuntu:24.04", "8.4.12-1ubuntu24.04") == "AFFECTED" and st("MySQL", "ubuntu:24.04", "8.4.13-1ubuntu24.04") == "OK"
     assert st("MySQL", "ubuntu:24.04", "26.7.1-1ubuntu24.04") == "AFFECTED"  # innovation release past its window
-    # Oracle's 17 Nov update: no public fix anywhere yet, so every MySQL is REVIEW with the mitigation, Homebrew too
+    # Oracle's 17 Nov update: fixed in 8.4.13.1 / 9.7.4.1 / 26.10.0.1; Ubuntu backports into 8.0.46 build .6
     nov = "MySQL (17 Nov 2026 patch update)"
-    assert st(nov, "ubuntu:24.04", "8.4.13-1ubuntu24.04") == "REVIEW" and st(nov, "el:9", "8.4.13-1.el9") == "REVIEW"
-    assert distro_status(DIST[nov], None, "9.7.4", "", lt) == ("REVIEW", "no fixed upstream package yet: " + DIST[nov]["mitigation"])
+    assert st(nov, "ubuntu:24.04", "8.0.46-0ubuntu0.24.04.5") == "AFFECTED" and st(nov, "ubuntu:24.04", "8.0.46-0ubuntu0.24.04.6") == "OK"
+    assert st(nov, "ubuntu:26.04", "8.4.13-0ubuntu0.26.04.2") == "AFFECTED" and st(nov, "ubuntu:26.04", "8.4.13.1-0ubuntu0.26.04.1") == "OK"
+    assert st(nov, "ubuntu:24.04", "8.4.13-1ubuntu24.04") == "AFFECTED" and st(nov, "el:9", "8.4.13.1-1.el9") == "OK"  # Oracle's repo
+    assert st(nov, None, "9.7.4") == "AFFECTED" and st(nov, None, "9.7.4.1") == "OK"  # Homebrew
     # PHP from the distro: the backported build decides, not the 8.3.6 / 8.1.2 / 8.0.30 in its name
     php = "PHP (distro packages)"
     assert st(php, "ubuntu:24.04", "8.3.6-0ubuntu0.24.04.13") == "AFFECTED" and st(php, "ubuntu:24.04", "8.3.6-0ubuntu0.24.04.14") == "OK"
@@ -274,6 +275,58 @@ def test_web_apps():
     assert got["a"][1].startswith("upgrade to 11.4.14+, run update.php") and "end-of-life" in got["d"][1], got
 
 
+def test_queue_dec16():
+    from secinspect import check_version
+    lt = lambda a, b: nums(a) < nums(b)  # as in test_distro
+    DIST = {a["name"]: a for a in ADVISORIES["distro"]}
+    st = lambda name, rel, v, src="": distro_status(DIST[name], rel, v, src, lt)[0]
+    # Node.js 9 Dec: 22.24.0 / 24.24.0 / 26.15.0; 20 is end of life
+    assert [status("Node.js", v) for v in ((24, 23, 9), (24, 24, 0), (22, 24, 0), (26, 14, 9), (26, 15, 0), (20, 19, 9))] == \
+        ["AFFECTED", "OK", "OK", "AFFECTED", "OK", "AFFECTED"]
+    # GitLab 9 Dec: 19.6.3 / 19.5.10 / 19.4.12
+    assert [status("GitLab", v) for v in ((19, 6, 2), (19, 6, 3), (19, 5, 9), (19, 5, 10), (19, 4, 12), (19, 3, 99))] == \
+        ["AFFECTED", "OK", "AFFECTED", "OK", "OK", "AFFECTED"]
+    assert "CVE-2026-3909" in ADV["Google Chrome / Chromium"]["cves"] and status("Google Chrome / Chromium", (146, 0, 7680, 80)) == "AFFECTED"
+    # kernel BPF reuseport: its own builds, so a kernel fixed for the older exploited bugs isn't OK for this one
+    b, k = "Linux kernel (BPF reuseport)", "Linux kernel (exploited)"
+    assert st(k, "el:9", "5.14.0-687.50.1.el9_8") == "OK" and st(b, "el:9", "5.14.0-687.50.1.el9_8") == "AFFECTED"
+    assert st(b, "el:9", "5.14.0-741.35.1.el9_9") == "OK" and st(b, "el:8", "4.18.0-553.196.1.el8_10") == "AFFECTED"
+    assert st(b, "el:8", "4.18.0-553.197.1.el8_10") == "OK" and st(b, "el:10", "6.12.0-211.99.1.el10_2") == "AFFECTED"
+    assert st(b, "ubuntu:24.04", "6.8.0-145.145", "linux") == "AFFECTED" and st(b, "ubuntu:24.04", "6.8.0-146.146", "linux") == "OK"
+    assert st(b, "ubuntu:22.04", "6.8.0-148.148~22.04.1", "linux-hwe-6.8") == "AFFECTED"
+    assert st(b, "ubuntu:22.04", "6.8.0-149.149~22.04.1", "linux-hwe-6.8") == "OK"
+    assert st(b, "debian:12", "6.1.175-1") == "AFFECTED" and st(b, "debian:12", "6.1.176-1") == "OK"
+    nv = distro_status(DIST[b], "ubuntu:24.04", "6.8.0-1051.54", "linux-azure-nvidia", lt)
+    assert nv[0] == "AFFECTED" and nv[1].startswith("no fixed ubuntu:24.04 package yet"), nv
+    with tempfile.TemporaryDirectory() as d:
+        # TYPO3: classic and composer layouts; 9.5 is end of life
+        ty = dict(ADV["TYPO3"])
+        core = "typo3/sysext/core/Classes/Information/Typo3Version.php"
+        for site, v, path in (("a", "13.4.39", core), ("b", "13.4.40", "public/" + core), ("c", "12.4.52", core), ("d", "9.5.31", core),
+                              ("e", "14.3.11", "vendor/typo3/cms-core/Classes/Information/Typo3Version.php")):
+            os.makedirs(os.path.dirname(f"{d}/{site}/{path}"))
+            open(f"{d}/{site}/{path}", "w").write(f"<?php\nfinal class Typo3Version\n{{\n    protected const VERSION = '{v}';\n")
+        ty["version_files"] = [g.replace("/var/www/*", d + "/*") for g in ty["version_files"] if g.startswith("/var/www/*/") and "/*/*/" not in g]
+        got = {r[1][len(d) + 1]: r[3] for r in check_version(ty)}
+        assert got == {"a": "AFFECTED", "b": "OK", "c": "OK", "d": "AFFECTED", "e": "AFFECTED"}, got
+        # TeamCity: the build number is the name of an empty BUILD_ file in its home
+        tc = dict(ADV["TeamCity"])
+        for home, build in (("old", "208382"), ("a", "223147"), ("b", "223148"), ("c", "239429"), ("e", "239430"), ("f", "268273")):
+            os.makedirs(f"{d}/tc/{home}")
+            open(f"{d}/tc/{home}/BUILD_{build}", "w").close()
+        tc["version_files"] = [f"{d}/tc/*/BUILD_*"]
+        got = {os.path.basename(r[1]): r[3] for r in check_version(tc)}
+        assert got == {"old": "AFFECTED", "a": "AFFECTED", "b": "OK", "c": "AFFECTED", "e": "OK", "f": "OK"}, got
+    # Vite: lockfiles, every fixed line; vite-plus is its own package, and vite-plugin-* isn't vite
+    rows = lambda path, data: [(r[0], r[2], r[3]) for r in inspect_file(path, lambda: data)[0]]
+    lock = lambda pkgs: json.dumps({"packages": {f"node_modules/{n}": {"version": v} for n, v in pkgs}}).encode()
+    for v, want in (("6.4.5", "AFFECTED"), ("6.4.6", None), ("5.4.9", "AFFECTED"), ("7.3.8", None), ("8.2.4", "AFFECTED"), ("8.2.5", None),
+                    ("8.3.6", "AFFECTED"), ("8.3.7", None), ("3.2.0", None)):
+        assert rows("/p/package-lock.json", lock([("vite", v)])) == ([("Vite dev server", v, want)] if want else []), v
+    assert rows("/p/package-lock.json", lock([("vite-plus", "1.5.0"), ("vite-plugin-react", "6.4.5")])) == [("Vite+ (vite-plus)", "1.5.0", "AFFECTED")]
+    assert rows("/p/package-lock.json", lock([("vite-plus", "1.5.1")])) == []
+
+
 def test_zero_day():
     import importlib.util
     spec = importlib.util.spec_from_file_location("watch", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".github", "watch.py"))
@@ -306,7 +359,8 @@ def test_zero_day():
     assert w.awaiting_candidates(notes, edge) == []  # Android alone isn't the desktop fix
     assert w.awaiting_candidates("Microsoft Edge for Stable (Version 157.0.4341.61) " + notes, edge)[0]["cve"] == "Microsoft Edge 157.0.4341.61"
     # a fix nobody ships yet (MySQL's 17 Nov update): queued once Ubuntu's CVE page says released
-    nov = next(a for a in w.ADVISORIES["distro"] if a["name"] == "MySQL (17 Nov 2026 patch update)")
+    nov = {"name": "MySQL (17 Nov 2026 patch update)",  # as it stood while it waited for a fix (shipped 15 Dec)
+           "awaiting": {"url": "https://ubuntu.com/security/cves/CVE-2026-114952.json", "regex": "\"status\":\\s*\"released\""}}
     assert w.awaiting_candidates('{"status": "active", "packages": [{"statuses": [{"status": "needs-triage"}]}]}', nov) == []
     assert w.awaiting_candidates('{"statuses": [{"status": "released", "description": "8.4.14-0ubuntu0.26.04.1"}]}', nov)[0]["title"].endswith("a fix has shipped")
     from datetime import date
@@ -2056,6 +2110,7 @@ if __name__ == "__main__":
     test_mcp()
     test_distro()
     test_web_apps()
+    test_queue_dec16()
     test_versions()
     test_ca()
     test_overrides()

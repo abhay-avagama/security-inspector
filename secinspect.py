@@ -135,11 +135,11 @@ def check_version(adv):
         found = []
         for p in sorted({p for g in adv["version_files"] for p in glob.glob(os.path.expanduser(g))}):
             try:
-                m = re.search(adv["version_regex"], open(p, errors="replace").read(MAX_READ))
+                m = re.search(adv["version_regex"], p if adv.get("version_in") == "path" else open(p, errors="replace").read(MAX_READ))
             except OSError:
                 m = None
-            if m or not adv.get("match_required"):
-                found.append((os.path.dirname(os.path.dirname(p)), nums(m[1]) if m else None))
+            if m or not adv.get("match_required"):  # path: TeamCity names an empty file after its build (BUILD_239430)
+                found.append((os.path.dirname(p) if adv.get("version_in") == "path" else os.path.dirname(os.path.dirname(p)), nums(m[1]) if m else None))
     elif "version_file" in adv:
         found = [(adv["version_file"], ver(open(adv["version_file"]).read()))] if os.path.exists(adv["version_file"]) else []
     else:

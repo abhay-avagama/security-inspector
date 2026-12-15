@@ -3,7 +3,7 @@
   "versions": [
     {
       "name": "PHP",
-      "about": "CVE-2026-109618, CVE-2026-109619 (PHP2Shell): unauthenticated RCE, exploited in the wild (CISA KEV); and the 19 Nov 2026 security releases (8.5.13, 8.4.28, 8.3.37, 8.2.36; 8.6.0 has the fixes): 17 CVEs, the worst CVE-2026-129289 (9.2), FPM request smuggling that can run attacker-chosen PHP when the web server reuses FastCGI connections, plus session and timezone use-after-frees that can run code. Public proofs of concept for several, none known exploited. 8.1 gets no fix",
+      "about": "CVE-2026-109618, CVE-2026-109619 (PHP2Shell): unauthenticated RCE, exploited in the wild (CISA KEV), with a public Metasploit module (exploit/linux/http/cve_2026_109618) for both; and the 19 Nov 2026 security releases (8.5.13, 8.4.28, 8.3.37, 8.2.36; 8.6.0 has the fixes): 17 CVEs, the worst CVE-2026-129289 (9.2), FPM request smuggling that can run attacker-chosen PHP when the web server reuses FastCGI connections, plus session and timezone use-after-frees that can run code. Public proofs of concept for several, none known exploited. 8.1 gets no fix",
       "source": "https://nvd.nist.gov/vuln/detail/cve-2026-109618",
       "cves": [
         "CVE-2026-109618",
@@ -48,7 +48,7 @@
       "branch_width": 2,
       "after_fix": "restart PHP-FPM/workers",
       "feed": "php",
-      "checked": "2026-12-01T06:00:00Z"
+      "checked": "2026-12-15T18:40:00Z"
     },
     {
       "name": "FrankenPHP",
@@ -82,9 +82,26 @@
     },
     {
       "name": "Node.js",
-      "about": "Nov 11 2026 release: 15 CVEs, incl. CVE-2026-123864 (HTTPS servers leak other connections' memory, TLS private keys included) and remote HTTP/2 and TLS crashes; also carries the Oct 21 fixes (CVE-2026-111497, Brotli RCE) and the refreshed eMudhra CA store",
-      "source": "https://nodejs.org/en/blog/vulnerability/november-2026-security-releases",
+      "about": "9 Dec 2026 release (22.24.0 / 24.24.0 / 26.15.0): 17 CVEs, 4 high: a use-after-free in HTTP/2 respondWithFD() that crashes servers remotely (CVE-2026-143941), TLS renegotiation leaving a client marked authorized (CVE-2026-143942), bracketed IPv6 addresses skipping the certificate's IP check (CVE-2026-143943, an incomplete earlier fix) and a PEM key with encryption headers blocking the event loop on a passphrase prompt (CVE-2026-143948). Also carries the Nov 11 fixes (CVE-2026-123864: HTTPS servers leak other connections' memory, TLS private keys included) and Oct 21 (CVE-2026-111497, Brotli RCE). End-of-life lines get none of them",
+      "source": "https://nodejs.org/en/blog/vulnerability/december-2026-security-releases",
       "cves": [
+        "CVE-2026-143941",
+        "CVE-2026-143942",
+        "CVE-2026-143943",
+        "CVE-2026-143948",
+        "CVE-2026-143884",
+        "CVE-2026-143936",
+        "CVE-2026-144275",
+        "CVE-2026-143937",
+        "CVE-2026-143938",
+        "CVE-2026-143940",
+        "CVE-2026-143946",
+        "CVE-2026-144276",
+        "CVE-2026-144277",
+        "CVE-2026-143947",
+        "CVE-2026-143949",
+        "CVE-2026-144283",
+        "CVE-2026-123873",
         "CVE-2026-105481",
         "CVE-2026-105482",
         "CVE-2026-105483",
@@ -125,13 +142,14 @@
         "/opt/homebrew/opt/node*/bin/node"
       ],
       "fixed": [
-        "26.13.1",
-        "24.22.3",
-        "22.23.5"
+        "26.15.0",
+        "24.24.0",
+        "22.24.0"
       ],
       "branch_width": 1,
       "feed": "node",
-      "checked": "2026-11-26T09:00:00Z"    },
+      "checked": "2026-12-15T18:40:00Z"
+    },
     {
       "name": "Python",
       "about": "CVE-2026-115557 (rated critical): Python's ssl module trusted the compromised eMudhra intermediates, so a certificate chained to them could impersonate any TLS server; fixed on 25 Oct 2026 with CVE-2026-114583 (tarfile extraction writing outside its folder) and Expat fixes",
@@ -382,9 +400,39 @@
     },
     {
       "name": "GitLab",
-      "about": "25 Nov 2026: 13 CVEs fixed in 19.6.2 / 19.5.9 / 19.4.11, all medium or low (the worst exposes session cookies through dependency proxy auth, 6.7; an unauthenticated Service Desk email bug and an SSRF in the MCP server's OAuth handler); 20 Nov: CVE-2026-132825, critical heap overflow in the bundled Ruby's string case conversion (19.6.1 / 19.5.8 / 19.4.10). Older lines only got the Ruby, Git and GPGME backports (19.3.10, 19.2.11 ... 18.11.15), not the GitLab fixes. 16 Nov 2026: 37 CVEs (two stored XSS at CVSS 8.7, a CI/CD job authorization race); 10 Nov: CVE-2026-105437, critical heap overflow in the bundled git that runs commands in Gitaly (16.2 onwards, no fix for 19.2 or older); before that CVE-2026-110264 (CVSS 10.0 regex RCE) and the exploited CVE-2026-97229 (CISA KEV, public Metasploit module). cve.now lists proofs of concept on GitHub since 26 Nov for nine of the older ones, among them CVE-2026-88765 (EE: importing a crafted project export runs code through Advanced Search indexing; fixed back in 19.3.2 / 19.2.6 / 19.1.8), CVE-2026-105777 (internal credentials in response headers, no login needed) and CVE-2026-15723 (LDAP account takeover): one more reason not to stay on an old line",
-      "source": "https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-6-2-released/",
+      "about": "9 Dec 2026: 30 CVEs fixed in 19.6.3 / 19.5.10 / 19.4.12, two high (CVE-2026-109113, merge request pipelines that skip an authorization check; CVE-2026-137111, composite identity authorization), the rest medium or low (denial of service in outbound HTTP and snippets, input validation in merge request discussions, several EE-only). Before that, 25 Nov 2026: 13 CVEs fixed in 19.6.2 / 19.5.9 / 19.4.11, all medium or low (the worst exposes session cookies through dependency proxy auth, 6.7; an unauthenticated Service Desk email bug and an SSRF in the MCP server's OAuth handler); 20 Nov: CVE-2026-132825, critical heap overflow in the bundled Ruby's string case conversion (19.6.1 / 19.5.8 / 19.4.10). Older lines only got the Ruby, Git and GPGME backports (19.3.10, 19.2.11 ... 18.11.15), not the GitLab fixes. 16 Nov 2026: 37 CVEs (two stored XSS at CVSS 8.7, a CI/CD job authorization race); 10 Nov: CVE-2026-105437, critical heap overflow in the bundled git that runs commands in Gitaly (16.2 onwards, no fix for 19.2 or older); before that CVE-2026-110264 (CVSS 10.0 regex RCE) and the exploited CVE-2026-97229 (CISA KEV, public Metasploit module). cve.now lists proofs of concept on GitHub since 26 Nov for nine of the older ones, among them CVE-2026-88765 (EE: importing a crafted project export runs code through Advanced Search indexing; fixed back in 19.3.2 / 19.2.6 / 19.1.8), CVE-2026-105777 (internal credentials in response headers, no login needed) and CVE-2026-15723 (LDAP account takeover): one more reason not to stay on an old line",
+      "source": "https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-6-3-released/",
       "cves": [
+        "CVE-2026-109113",
+        "CVE-2026-137111",
+        "CVE-2026-137112",
+        "CVE-2026-135063",
+        "CVE-2026-137811",
+        "CVE-2026-1006",
+        "CVE-2026-13349",
+        "CVE-2026-100167",
+        "CVE-2026-144707",
+        "CVE-2026-92884",
+        "CVE-2026-137740",
+        "CVE-2026-141365",
+        "CVE-2026-145260",
+        "CVE-2026-141181",
+        "CVE-2026-110942",
+        "CVE-2026-107339",
+        "CVE-2026-146781",
+        "CVE-2026-108294",
+        "CVE-2026-102431",
+        "CVE-2026-140331",
+        "CVE-2026-18735",
+        "CVE-2026-102494",
+        "CVE-2026-137125",
+        "CVE-2026-108091",
+        "CVE-2026-19227",
+        "CVE-2026-104903",
+        "CVE-2026-103689",
+        "CVE-2026-144987",
+        "CVE-2026-144986",
+        "CVE-2026-139868",
         "CVE-2026-132825",
         "CVE-2026-119452",
         "CVE-2026-132156",
@@ -457,13 +505,13 @@
       "version_file": "/opt/gitlab/embedded/service/gitlab-rails/VERSION",
       "not_found": "self-managed only; GitLab.com is already patched",
       "fixed": [
-        "19.6.2",
-        "19.5.9",
-        "19.4.11"
+        "19.6.3",
+        "19.5.10",
+        "19.4.12"
       ],
       "branch_width": 2,
       "feed": "gitlab",
-      "checked": "2026-12-01T06:00:00Z"
+      "checked": "2026-12-15T18:40:00Z"
     },
     {
       "name": "WordPress",
@@ -549,6 +597,77 @@
       "not_found": "no Drupal found in /var/www, /srv or ~/public_html"
     },
     {
+      "name": "TeamCity",
+      "about": "CVE-2026-136858 (CISA KEV): on TeamCity On-Premises, an attacker can register as one of your build agents and take it over, with the builds, source and secrets it handles. Fixed in 2026.3, 2026.2.3 and 2026.1.7 (builds 268273, 239430 and 223148); 2025.11 and older get no fix. TeamCity Cloud is handled by JetBrains. The version is read from the BUILD_ file in the TeamCity home",
+      "source": "https://www.cve.org/CVERecord?id=CVE-2026-136858",
+      "cves": [
+        "CVE-2026-136858"
+      ],
+      "version_files": [
+        "/opt/TeamCity/BUILD_*",
+        "/opt/teamcity/BUILD_*",
+        "/opt/JetBrains/TeamCity/BUILD_*",
+        "/srv/TeamCity/BUILD_*",
+        "/home/*/TeamCity/BUILD_*",
+        "~/TeamCity/BUILD_*",
+        "/Applications/TeamCity/BUILD_*"
+      ],
+      "version_in": "path",
+      "version_regex": "BUILD_(\\d+)$",
+      "match_required": true,
+      "affected": [
+        [
+          "0",
+          "223147",
+          "update to 2026.1.7, 2026.2.3 or 2026.3 (2025.11 and older get no fix), then check Agents for ones you don't recognise"
+        ],
+        [
+          "238924",
+          "239429",
+          "2026.2 before 2026.2.3 (build 239430): update to 2026.2.3 or later, then check Agents for ones you don't recognise"
+        ]
+      ],
+      "not_found": "no TeamCity server found in /opt, /srv or your home folder"
+    },
+    {
+      "name": "TYPO3",
+      "about": "CVE-2026-125160 (TYPO3-CORE-SA-2026-029, CISA KEV): information disclosure in TYPO3 CMS, exploited. Fixed in 14.3.12 and 13.4.40, and in the paid ELTS releases 12.4.52, 11.5.57 and 10.4.63; branches older than 10.4 get no fix",
+      "source": "https://news.typo3.com/security/advisory/typo3-core-sa-2026-029",
+      "cves": [
+        "CVE-2026-125160"
+      ],
+      "version_files": [
+        "/var/www/*/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/var/www/*/public/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/var/www/*/*/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/var/www/*/*/public/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/srv/*/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/srv/*/public/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/srv/*/*/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/srv/*/*/public/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/home/*/public_html/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/home/*/public_html/public/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/home/*/*/public_html/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/home/*/*/public_html/public/typo3/sysext/core/Classes/Information/Typo3Version.php",
+        "/var/www/*/vendor/typo3/cms-core/Classes/Information/Typo3Version.php",
+        "/var/www/*/*/vendor/typo3/cms-core/Classes/Information/Typo3Version.php",
+        "/srv/*/vendor/typo3/cms-core/Classes/Information/Typo3Version.php",
+        "/srv/*/*/vendor/typo3/cms-core/Classes/Information/Typo3Version.php"
+      ],
+      "version_regex": "const VERSION = '([^']+)'",
+      "match_required": true,
+      "fixed": [
+        "14.3.12",
+        "13.4.40",
+        "12.4.52",
+        "11.5.57",
+        "10.4.63"
+      ],
+      "branch_width": 2,
+      "after_fix": "flush the caches (Admin Tools > Maintenance); 12.4 and older need an ELTS subscription for these releases",
+      "not_found": "no TYPO3 found in /var/www, /srv or ~/public_html"
+    },
+    {
       "name": "Nextcloud Collabora CODE",
       "about": "CVE-2026-110447 (CISA KEV): unauthenticated command injection in the built-in CODE server app (richdocumentscode)",
       "source": "https://help.nextcloud.com/t/to-collabora-built-in-user-update-asap/250516",
@@ -583,7 +702,7 @@
     },
     {
       "name": "Google Chrome / Chromium",
-      "about": "CVE-2026-87491 and CVE-2026-85046: V8 bugs exploited in the wild (CISA KEV), fixed in 153.0.8010.36; on macOS also CVE-2026-106378, a GPU sandbox escape fixed in 155.0.8059.39; and four critical bugs fixed on 27 Oct 2026 in 156.0.8078.73 (CVE-2026-118306 escapes the sandbox, CVE-2026-118331/118348/118344 run code inside it); and 196 bugs fixed in 157.0.8103.38 (stable on Linux 3 Nov, macOS 5 Nov 2026), 33 of them critical, several running code outside the sandbox (e.g. CVE-2026-121035, CVE-2026-121086, CVE-2026-121189); and CVE-2026-125350, a use-after-free in XML exploited in the wild, fixed on 9 Nov 2026 in 157.0.8103.50; and Chrome 158 (17 Nov 2026, 158.0.8127.36): 204 bugs, 6 critical, CVE-2026-131031 (GPU) and CVE-2026-131054 (ANGLE) running code outside the sandbox; and CVE-2026-134401 (critical, 9.6), input validation in Variations that runs code outside the sandbox, fixed on 23 Nov 2026 in 158.0.8127.88, not known exploited",
+      "about": "CVE-2026-87491 and CVE-2026-85046: V8 bugs exploited in the wild (CISA KEV), fixed in 153.0.8010.36; on macOS also CVE-2026-106378, a GPU sandbox escape fixed in 155.0.8059.39; and four critical bugs fixed on 27 Oct 2026 in 156.0.8078.73 (CVE-2026-118306 escapes the sandbox, CVE-2026-118331/118348/118344 run code inside it); and 196 bugs fixed in 157.0.8103.38 (stable on Linux 3 Nov, macOS 5 Nov 2026), 33 of them critical, several running code outside the sandbox (e.g. CVE-2026-121035, CVE-2026-121086, CVE-2026-121189); and CVE-2026-125350, a use-after-free in XML exploited in the wild, fixed on 9 Nov 2026 in 157.0.8103.50; and Chrome 158 (17 Nov 2026, 158.0.8127.36): 204 bugs, 6 critical, CVE-2026-131031 (GPU) and CVE-2026-131054 (ANGLE) running code outside the sandbox; and CVE-2026-134401 (critical, 9.6), input validation in Variations that runs code outside the sandbox, fixed on 23 Nov 2026 in 158.0.8127.88, not known exploited; and CVE-2026-3909, an out-of-bounds write in Skia exploited in the wild, fixed back in March in 146.0.7680.80, with a public proof of concept since November",
       "source": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog?field_cve=CVE-2026-87491",
       "cves": [
         "CVE-2026-87491",
@@ -599,7 +718,8 @@
         "CVE-2026-125350",
         "CVE-2026-131031",
         "CVE-2026-131054",
-        "CVE-2026-134401"
+        "CVE-2026-134401",
+        "CVE-2026-3909"
       ],
       "binary": "google-chrome",
       "flag": "--version",
@@ -653,7 +773,7 @@
           "CVE-2026-134401 (critical, fixed 23 Nov 2026) runs code outside the sandbox, not known exploited: update to 158.0.8127.88+ and relaunch the browser"
         ]
       ],
-      "checked": "2026-11-26T09:00:00Z",
+      "checked": "2026-12-15T18:40:00Z",
       "feed": "chrome"
     },
     {
@@ -1104,7 +1224,7 @@
     },
     {
       "name": "psqlODBC",
-      "about": "Three batches in November 2026, 31 CVEs: 2 Nov (CVE-2026-120057 to 120067, fixed in 18.00.0006), 25 Nov (CVE-2026-136499 to 136515, fixed in 18.00.0007: SQL injection through multibyte encodings and through names the driver puts in its own queries, memory corruption from a malicious or spoofed server, an SSLmode spelling that connects without TLS) and 29 Nov (CVE-2026-138404 to 138406, fixed in 18.00.0008: the debug log keeps the password, and on Windows another local user's DLL can load). None known exploited",
+      "about": "Three batches in November 2026, 31 CVEs: 2 Nov (CVE-2026-120057 to 120067, fixed in 18.00.0006), 25 Nov (CVE-2026-136499 to 136515, fixed in 18.00.0007: SQL injection through multibyte encodings and through names the driver puts in its own queries, memory corruption from a malicious or spoofed server, an SSLmode spelling that connects without TLS) and 29 Nov (CVE-2026-138404 to 138406, fixed in 18.00.0008: the debug log keeps the password, and on Windows another local user's DLL can load). None known exploited. Then CVE-2026-149018 to 149020, fixed in 18.00.0009: SQL injection through values the driver puts into SQL text, positioned writes and catalog results going to another user's objects, and regressions in the 18.00.0007 and 18.00.0008 fixes. Debian 12 and 13 still ship vulnerable versions",
       "source": "https://github.com/postgresql-interfaces/psqlodbc/security/advisories",
       "cves": [
         "CVE-2026-120057",
@@ -1137,7 +1257,10 @@
         "CVE-2026-136515",
         "CVE-2026-138404",
         "CVE-2026-138405",
-        "CVE-2026-138406"
+        "CVE-2026-138406",
+        "CVE-2026-149018",
+        "CVE-2026-149019",
+        "CVE-2026-149020"
       ],
       "present_paths": [
         "/usr/lib/*/odbc/psqlodbc*.so",
@@ -1146,21 +1269,22 @@
         "/opt/homebrew/opt/psqlodbc/lib/psqlodbc*.so",
         "/usr/local/opt/psqlodbc/lib/psqlodbc*.so"
       ],
-      "review_note": "the PostgreSQL ODBC driver is installed: make sure it's 18.00.0008 or later (distro packages may lag), and only connect it to servers you trust over verified TLS",
+      "review_note": "the PostgreSQL ODBC driver is installed: make sure it's 18.00.0009 or later (distro packages may lag), and only connect it to servers you trust over verified TLS",
       "plan": [
-        "Update psqlODBC to 18.00.0008+",
+        "Update psqlODBC to 18.00.0009+",
         "brew upgrade psqlodbc   # Linux: sudo apt update && sudo apt upgrade (odbc-postgresql)  dnf: sudo dnf upgrade postgresql-odbc"
       ]
     },
     {
       "name": "pgAdmin 4",
-      "about": "CVE-2026-116249 to 116252 and more (Oct 30 2026): path escape between users' storage, sessions surviving a password change, connection redirect; fixes merged after 9.18 but not released yet",
+      "about": "CVE-2026-116249 to 116252 and more (Oct 30 2026): path escape between users' storage, sessions surviving a password change, connection redirect; fixes merged after 9.18 but not released yet; and CVE-2026-17351 (9.4): the AI Assistant's read-only mode can still write (9.13 up to 9.17, an incomplete fix for CVE-2026-12045)",
       "source": "https://github.com/pgadmin-org/pgadmin4/issues/10650",
       "cves": [
         "CVE-2026-116249",
         "CVE-2026-116250",
         "CVE-2026-116251",
-        "CVE-2026-116252"
+        "CVE-2026-116252",
+        "CVE-2026-17351"
       ],
       "version_files": [
         "/Applications/pgAdmin 4.app/Contents/Info.plist"
@@ -1224,6 +1348,64 @@
       "plan": [
         "Upgrade the LiteLLM proxy and change its master key",
         "pip install -U 'litellm>=1.83.11'   # Docker: pull a 1.83.11+ image; until then block POST /guardrails/test_custom_code"
+      ]
+    },
+    {
+      "name": "Vite dev server",
+      "package": "vite",
+      "ecosystem": "npm",
+      "about": "CVE-2026-140097 (CISA KEV, 11 Dec 2026): a Vite dev server that listens on the network (--host or server.host) lets anyone who can reach it read files on the machine and run code in the dev server. Fixed in 6.4.6, 7.3.8, 8.1.7, 8.2.5 and 8.3.7 (8.x also needs Rolldown 1.2.17 or 1.1.7); 4.x and 5.x get no fix",
+      "source": "https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7",
+      "cves": [
+        "CVE-2026-140097"
+      ],
+      "bad_ranges": [
+        [
+          "4.0.0",
+          "6.4.5"
+        ],
+        [
+          "7.0.0",
+          "7.3.7"
+        ],
+        [
+          "8.0.0",
+          "8.1.6"
+        ],
+        [
+          "8.2.0",
+          "8.2.4"
+        ],
+        [
+          "8.3.0",
+          "8.3.6"
+        ]
+      ],
+      "cleanup": "update vite to 6.4.6 / 7.3.8 / 8.1.7 / 8.2.5 / 8.3.7 or later (4.x and 5.x: move to 6.4.6+), and don't run the dev server with --host on a network you don't trust",
+      "lock_note": "pins a vite with CVE-2026-140097 (exploited): the dev server serves files and runs code for anyone who reaches it with --host. Update to a fixed release",
+      "plan": [
+        "Update vite in this project",
+        "npm install -D vite@latest   # or the newest of your major: 6.4.6 / 7.3.8 / 8.3.7; until then no --host"
+      ]
+    },
+    {
+      "name": "Vite+ (vite-plus)",
+      "package": "vite-plus",
+      "ecosystem": "npm",
+      "about": "CVE-2026-140097 (CISA KEV, 11 Dec 2026): a Vite dev server that listens on the network (--host or server.host) lets anyone who can reach it read files on the machine and run code in the dev server, the same bug in vite-plus up to 1.5.0. Fixed in 1.5.1",
+      "source": "https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7",
+      "cves": [
+        "CVE-2026-140097"
+      ],
+      "bad_range": [
+        "0.0.0",
+        "1.5.0"
+      ],
+      "cleanup": "update vite-plus to 1.5.1+, and don't run its dev server with --host on a network you don't trust",
+      "lock_note": "pins vite-plus 1.5.0 or older (CVE-2026-140097, exploited): update to 1.5.1+",
+      "plan": [
+        "Update vite-plus in this project",
+        "npm install -D vite-plus@latest"
       ]
     },
     {
@@ -1554,6 +1736,160 @@
       }
     },
     {
+      "name": "Linux kernel (BPF reuseport)",
+      "about": "CVE-2026-52910 (CISA KEV, 9 Dec 2026): a race in BPF socket reuseport frees a filter program while it's still in use, so a local user can become root. Affects kernels since 4.5; fixed upstream in 5.10.259 / 5.15.210 / 6.1.176 / 6.6.143 / 6.12.94 / 6.18.36 / 7.0.13. Its own row because the distros fixed it in different builds from the other exploited kernel bugs",
+      "source": "https://ubuntu.com/security/CVE-2026-52910",
+      "cves": [
+        "CVE-2026-52910"
+      ],
+      "kernel": true,
+      "fixed": {
+        "ubuntu:18.04": {
+          "linux": "4.15.0-262.274",
+          "linux-aws": "4.15.0-1199.212",
+          "linux-aws-5.4": "5.4.0-1165.176~18.04.1",
+          "linux-aws-fips": "4.15.0-2137.143",
+          "linux-azure-4.15": "4.15.0-1209.224",
+          "linux-azure-5.4": "5.4.0-1170.176~18.04.1",
+          "linux-azure-fips": "4.15.0-2117.123",
+          "linux-fips": "4.15.0-1154.166",
+          "linux-gcp-4.15": "4.15.0-1192.209",
+          "linux-gcp-5.4": "5.4.0-1168.178~18.04.1",
+          "linux-gcp-fips": "4.15.0-2100.106",
+          "linux-hwe-5.4": "5.4.0-242.262~18.04.1",
+          "linux-ibm-5.4": "5.4.0-1111.116~18.04.1",
+          "linux-kvm": "4.15.0-1181.186",
+          "linux-oracle": "4.15.0-1161.172",
+          "linux-oracle-5.4": "5.4.0-1163.173~18.04.1",
+          "linux-raspi-5.4": "5.4.0-1148.161~18.04.1"
+        },
+        "ubuntu:20.04": {
+          "linux": "5.4.0-242.262",
+          "linux-aws": "5.4.0-1165.176",
+          "linux-aws-5.15": "5.15.0-1117.124~20.04.1",
+          "linux-aws-fips": "5.4.0-1165.176+fips1",
+          "linux-azure": "5.4.0-1170.176",
+          "linux-azure-5.15": "5.15.0-1123.132~20.04.1",
+          "linux-azure-fde-5.15": "5.15.0-1122.131~20.04.1",
+          "linux-azure-fips": "5.4.0-1170.176+fips1",
+          "linux-bluefield": "5.4.0-1125.132",
+          "linux-fips": "5.4.0-1139.149",
+          "linux-gcp": "5.4.0-1168.178",
+          "linux-gcp-5.15": "5.15.0-1118.128~20.04.1",
+          "linux-gcp-fips": "5.4.0-1168.178+fips1",
+          "linux-hwe-5.15": "5.15.0-198.208~20.04.1",
+          "linux-ibm": "5.4.0-1111.116",
+          "linux-ibm-5.15": "5.15.0-1111.115~20.04.1",
+          "linux-intel-iotg-5.15": "5.15.0-1112.118~20.04.1",
+          "linux-iot": "5.4.0-1069.72",
+          "linux-kvm": "5.4.0-1152.161",
+          "linux-lowlatency-hwe-5.15": "5.15.0-195.205~20.04.1",
+          "linux-nvidia-tegra-5.15": "5.15.0-1070.72~20.04.1",
+          "linux-oracle": "5.4.0-1163.173",
+          "linux-oracle-5.15": "5.15.0-1114.120~20.04.1",
+          "linux-raspi": "5.4.0-1148.161",
+          "linux-riscv-5.15": "5.15.0-1111.115~20.04.1",
+          "linux-xilinx-zynqmp": "5.4.0-1083.87"
+        },
+        "ubuntu:22.04": {
+          "linux": "5.15.0-198.208",
+          "linux-aws": "5.15.0-1117.124",
+          "linux-aws-6.8": "6.8.0-1066.69~22.04.1",
+          "linux-aws-fips": "5.15.0-1117.124+fips1",
+          "linux-azure": "5.15.0-1123.132",
+          "linux-azure-6.8": "6.8.0-1070.78~22.04.1",
+          "linux-azure-fde": "5.15.0-1122.131",
+          "linux-azure-fde-6.8": "6.8.0-1068.75~22.04.1",
+          "linux-azure-fips": "5.15.0-1123.132+fips1",
+          "linux-fips": "5.15.0-198.208+fips1",
+          "linux-gcp": "5.15.0-1118.128",
+          "linux-gcp-6.8": "6.8.0-1070.78~22.04.1",
+          "linux-gcp-fips": "5.15.0-1118.128+fips1",
+          "linux-gke": "5.15.0-1113.119",
+          "linux-gkeop": "5.15.0-1100.108",
+          "linux-hwe-6.8": "6.8.0-149.149~22.04.1",
+          "linux-ibm": "5.15.0-1111.115",
+          "linux-ibm-6.8": "6.8.0-1066.67~22.04.1",
+          "linux-intel-iot-realtime": "5.15.0-1109.111",
+          "linux-intel-iotg": "5.15.0-1112.118",
+          "linux-kvm": "5.15.0-1109.114",
+          "linux-lowlatency": "5.15.0-195.205",
+          "linux-lowlatency-hwe-6.8": "6.8.0-146.146.1~22.04.1",
+          "linux-nvidia": "5.15.0-1112.113",
+          "linux-nvidia-6.8": "6.8.0-1064.67~22.04.1",
+          "linux-nvidia-tegra": "5.15.0-1070.72",
+          "linux-nvidia-tegra-igx": "5.15.0-1059.59",
+          "linux-oracle": "5.15.0-1114.120",
+          "linux-oracle-6.8": "6.8.0-1067.71~22.04.1",
+          "linux-raspi": "5.15.0-1113.116",
+          "linux-realtime": "5.15.0-1116.125",
+          "linux-realtime-6.8": "6.8.1-1061.62~22.04.1",
+          "linux-riscv-6.8": "6.8.0-146.146~22.04.1",
+          "linux-xilinx-zynqmp": "5.15.0-1080.84"
+        },
+        "ubuntu:24.04": {
+          "linux": "6.8.0-146.146",
+          "linux-aws": "6.8.0-1066.69",
+          "linux-aws-7.0": "7.0.0-1012.12~24.04.1",
+          "linux-aws-fips": "6.8.0-1066.69+fips1",
+          "linux-azure": "6.8.0-1070.78",
+          "linux-azure-7.0": "7.0.0-1014.14~24.04.1",
+          "linux-azure-fde": "6.8.0-1068.75",
+          "linux-azure-fde-7.0": "7.0.0-1013.13~24.04.1",
+          "linux-azure-fips": "6.8.0-1069.77+fips1",
+          "linux-azure-nvidia": "unfixed",
+          "linux-fips": "6.8.0-146.146+fips1",
+          "linux-gcp": "6.8.0-1070.78",
+          "linux-gcp-7.0": "7.0.0-1011.11~24.04.1",
+          "linux-gcp-fips": "6.8.0-1070.78+fips1",
+          "linux-gke": "6.8.0-1065.73",
+          "linux-gkeop": "6.8.0-1051.55",
+          "linux-hwe-7.0": "7.0.0-31.31~24.04.1",
+          "linux-ibm": "6.8.0-1066.67",
+          "linux-lowlatency": "6.8.0-146.146.1",
+          "linux-nvidia": "6.8.0-1064.67",
+          "linux-nvidia-7.0": "7.0.0-1018.18~24.04.1",
+          "linux-nvidia-lowlatency": "6.8.0-1064.67.1",
+          "linux-nvidia-tegra": "6.8.0-1035.38",
+          "linux-oracle": "6.8.0-1063.66",
+          "linux-oracle-7.0": "7.0.0-1011.11~24.04.1",
+          "linux-raspi": "6.8.0-1068.72",
+          "linux-raspi-realtime": "6.8.0-2056.58",
+          "linux-realtime": "6.8.1-1061.62",
+          "linux-riscv-7.0": "7.0.0-31.31.1~24.04.1",
+          "linux-vmware": "6.8.0-1008.8",
+          "linux-xilinx": "unfixed"
+        },
+        "ubuntu:26.04": {
+          "linux": "7.0.0-31.31",
+          "linux-aws": "7.0.0-1012.12",
+          "linux-azure": "7.0.0-1014.14",
+          "linux-azure-fde": "7.0.0-1013.13",
+          "linux-gcp": "7.0.0-1011.11",
+          "linux-gke": "7.0.0-1006.7",
+          "linux-ibm": "7.0.0-1013.13",
+          "linux-nvidia": "7.0.0-1018.18",
+          "linux-nvidia-bos": "7.0.0-2018.18",
+          "linux-oem-7.0": "7.0.0-1013.13",
+          "linux-oracle": "7.0.0-1011.11",
+          "linux-raspi": "7.0.0-1019.19",
+          "linux-realtime": "7.0.0-31.31.1",
+          "linux-riscv": "7.0.0-31.31.1"
+        },
+        "debian:11": "5.10.259-1",
+        "debian:12": "6.1.176-1",
+        "debian:13": "6.12.94-1",
+        "el:8": "4.18.0-553.197.1.el8_10",
+        "el:9": "5.14.0-741.35.1.el9_9",
+        "el:10": "unfixed"
+      },
+      "after_fix": "reboot into it",
+      "mitigation": "no fixed build for this kernel yet (RHEL 10 and a few Ubuntu flavours): it needs a local user, so limit who can log in or run code (shell accounts, web shells, untrusted containers), and update and reboot as soon as it lands",
+      "release_notes": {
+        "el": "RHEL EUS/E4S streams have their own fixed builds, e.g. 9.6 EUS 5.14.0-570.165.1.el9_6, 9.4 5.14.0-427.170.1.el9_4"
+      }
+    },
+    {
       "name": "Linux kernel (remote TCP)",
       "about": "CVE-2026-98432 (CVSS 9.8): timed IPv4 TCP connections trigger a use-after-free, crashing the server or worse; reachable through any open port",
       "source": "https://ubuntu.com/blog/fixes-available-in-proposed-pocket-for-cve-2026-98432",
@@ -1845,8 +2181,8 @@
     },
     {
       "name": "MySQL (17 Nov 2026 patch update)",
-      "about": "Oracle's 17 Nov 2026 patch update: CVE-2026-114952 (9.1), an authentication bypass in the client programs reachable over the network without a login, plus replication, optimizer, logging and GIS bugs (7.2 and below) in the server. 8.4.13, 9.7.4 and 26.10, the newest public releases, are affected; so far Oracle's fix is only for support customers, and no distro has shipped it. None known exploited; the GitHub 'proof of concept' for CVE-2026-114952 is a version audit script, not an exploit",
-      "source": "https://www.oracle.com/security-alerts/cspunov2026.html",
+      "about": "Oracle's 17 Nov 2026 patch update: CVE-2026-114952 (9.1), an authentication bypass in the client programs reachable over the network without a login, plus replication, optimizer, logging and GIS bugs (7.2 and below) in the server. Fixed in 8.4.13.1, 9.7.4.1 and 26.10.0.1 (NDB Cluster 8.0.51); Ubuntu ships it in 8.0.46-0ubuntu0.22.04.6 / 24.04.6, 8.4.13.1 on 26.04 and 9.7.4.1 on 26.10. None known exploited; the GitHub 'proof of concept' for CVE-2026-114952 is a version audit script, not an exploit",
+      "source": "https://ubuntu.com/security/CVE-2026-114952",
       "cves": [
         "CVE-2026-114952",
         "CVE-2026-114949",
@@ -1883,16 +2219,20 @@
         "mysql-client"
       ],
       "fixed": {
-        "*": "unfixed"
-      },
-      "status": "REVIEW",
-      "awaiting": {
-        "url": "https://ubuntu.com/security/cves/CVE-2026-114952.json",
-        "regex": "\"status\":\\s*\"released\""
+        "ubuntu:22.04": "8.0.46-0ubuntu0.22.04.6",
+        "ubuntu:24.04": "8.0.46-0ubuntu0.24.04.6",
+        "ubuntu:26.04": "8.4.13.1-0ubuntu0.26.04.1",
+        "ubuntu:26.10": "9.7.4.1-0ubuntu0.26.10.2"
       },
       "mitigation": "keep port 3306 reachable only from the hosts that need it, don't point MySQL client programs at servers you don't control, and update when your distro or Oracle's repo ships the 17 Nov fixes",
       "after_fix": "restart mysqld",
-      "checked": "2026-11-26T09:00:00Z"
+      "checked": "2026-12-15T18:40:00Z",
+      "upstream_fixed": [
+        "8.4.13.1",
+        "9.7.4.1",
+        "26.10.0.1"
+      ],
+      "branch_width": 2
     },
     {
       "name": "MongoDB",
@@ -2699,15 +3039,15 @@
       {"ecosystem": "npm", "package": "yaml-mcp-wrapper", "advisories": [{"id": "MAL-2025-4635", "osv": "MAL-2025-4635", "severity": "MALICIOUS", "ranges": [["0", ""]], "summary": "Malicious code in yaml-mcp-wrapper (npm)"}]},
       {"ecosystem": "npm", "package": "zomato-mcp", "advisories": [{"id": "MAL-2026-6270", "osv": "MAL-2026-6270", "severity": "MALICIOUS", "ranges": [["1.0.0", "1.0.0", "last"]], "summary": "Malicious code in zomato-mcp (npm)"}]}
     ]},
-  "eol": {"name": "End of life", "about": "Branches that get no more security fixes: the next bug in them will never be fixed, CVE or not", "source": "https://endoflife.date", "checked": "2026-12-01T18:19:34Z",
+  "eol": {"name": "End of life", "about": "Branches that get no more security fixes: the next bug in them will never be fixed, CVE or not", "source": "https://endoflife.date", "checked": "2026-12-15T14:19:26Z",
     "products": [
       {"items": ["Python"], "slug": "python", "cycles": {"3.15": "2031-10-31", "3.14": "2030-10-31", "3.13": "2029-10-31", "3.12": "2028-10-31", "3.11": "2027-10-31", "3.10": "2026-10-01", "3.9": "2025-10-31", "3.8": "2024-10-07", "3.7": "2023-06-27", "3.6": "2021-12-23", "3.5": "2020-09-30", "3.4": "2019-03-18", "2.7": "2020-01-01"}, "newest": "3.15"},
       {"items": ["Node.js"], "slug": "nodejs", "cycles": {"26": "2029-04-30", "25": "2026-06-01", "24": "2028-04-30", "23": "2025-06-01", "22": "2027-04-30", "21": "2024-06-01", "20": "2026-04-30", "19": "2023-06-01", "18": "2025-04-30", "17": "2022-06-01", "16": "2023-09-11", "15": "2021-06-01", "14": "2023-04-30", "13": "2020-06-01", "12": "2022-04-30", "11": "2019-06-30", "10": "2021-04-30", "9": "2018-06-30", "8": "2019-12-31", "6": "2019-04-30", "4": "2018-04-30", "3": true, "2": true, "1": true}, "newest": "26"},
       {"items": ["PHP"], "slug": "php", "cycles": {"8.6": "2030-12-31", "8.5": "2029-12-31", "8.4": "2028-12-31", "8.3": "2027-12-31", "8.2": "2026-12-31", "8.1": "2025-12-31", "8.0": "2023-11-26", "7.4": "2022-11-28", "7.3": "2021-12-06", "7.2": "2020-11-30", "7.1": "2019-12-01", "7.0": "2019-01-10", "5.6": "2018-12-31"}, "newest": "8.6"},
       {"items": ["PostgreSQL server", "PostgreSQL client (psql, pg_dump)"], "slug": "postgresql", "cycles": {"19": "2031-11-19", "18": "2030-11-14", "17": "2029-11-08", "16": "2028-11-09", "15": "2027-11-11", "14": "2026-11-12", "13": "2025-11-13", "12": "2024-11-21", "11": "2023-11-09", "10": "2022-11-10", "9.6": "2021-11-11", "9.5": "2021-02-11", "9.4": "2020-02-13", "9.3": "2018-11-08", "6.2": true, "6.1": true, "6.0": true}, "newest": "19"},
-      {"items": ["GitLab"], "slug": "gitlab", "cycles": {"19.6": "2027-02-18", "19.5": "2027-01-21", "19.4": "2026-12-17", "19.3": "2026-11-19", "19.2": "2026-10-15", "19.1": "2026-09-17", "19.0": "2026-08-20", "18.11": "2026-07-16", "18.10": "2026-06-18", "18.9": "2026-05-21", "18.8": "2026-04-16", "18.7": "2026-03-19", "18.6": "2026-02-19", "18.5": "2026-01-15", "18.4": "2025-12-18", "18.3": "2025-11-20", "18.2": "2025-10-16", "18.1": "2025-09-18", "18.0": "2025-08-21", "17.11": "2025-07-17", "17.10": "2025-06-19", "17.9": "2025-05-15", "17.8": "2025-04-17", "17.7": "2025-03-20", "17.6": "2025-02-20", "17.5": "2025-01-16", "17.4": "2024-12-19", "17.3": "2024-11-21", "17.2": "2024-10-17", "17.1": "2024-09-19", "17.0": "2024-08-15", "16.11": "2024-07-18", "16.10": "2024-06-20", "16.9": "2024-05-16", "16.8": "2024-04-18", "16.7": "2024-03-21", "16.6": "2024-02-15", "16.5": "2024-01-18", "16.4": "2023-12-21", "16.3": "2023-11-16", "16.2": "2023-10-22", "16.1": "2023-09-22", "16.0": "2023-08-22", "15.11": "2023-07-22", "15.10": "2023-06-22", "15.9": "2023-05-22", "15.8": "2023-04-22", "15.7": "2023-03-22", "15.6": "2023-02-22", "15.5": "2023-01-22", "15.4": "2022-12-22", "15.3": "2022-11-22", "15.2": "2022-10-22", "15.1": "2022-09-22", "15.0": "2022-08-22", "14.10": "2022-07-22", "14.9": "2022-06-22", "14.8": "2022-05-22", "14.7": "2022-04-22", "14.6": "2022-03-22", "14.5": "2022-02-22", "14.4": "2022-01-22", "14.3": "2021-12-22", "14.2": "2021-11-22", "14.1": "2021-10-22", "14.0": "2021-09-22", "13.12": "2021-08-22", "13.11": "2021-07-22", "13.10": "2021-06-22"}, "newest": "19.6"},
+      {"items": ["GitLab"], "slug": "gitlab", "cycles": {"19.7": "2027-03-18", "19.6": "2027-02-18", "19.5": "2027-01-21", "19.4": "2026-12-17", "19.3": "2026-11-19", "19.2": "2026-10-15", "19.1": "2026-09-17", "19.0": "2026-08-20", "18.11": "2026-07-16", "18.10": "2026-06-18", "18.9": "2026-05-21", "18.8": "2026-04-16", "18.7": "2026-03-19", "18.6": "2026-02-19", "18.5": "2026-01-15", "18.4": "2025-12-18", "18.3": "2025-11-20", "18.2": "2025-10-16", "18.1": "2025-09-18", "18.0": "2025-08-21", "17.11": "2025-07-17", "17.10": "2025-06-19", "17.9": "2025-05-15", "17.8": "2025-04-17", "17.7": "2025-03-20", "17.6": "2025-02-20", "17.5": "2025-01-16", "17.4": "2024-12-19", "17.3": "2024-11-21", "17.2": "2024-10-17", "17.1": "2024-09-19", "17.0": "2024-08-15", "16.11": "2024-07-18", "16.10": "2024-06-20", "16.9": "2024-05-16", "16.8": "2024-04-18", "16.7": "2024-03-21", "16.6": "2024-02-15", "16.5": "2024-01-18", "16.4": "2023-12-21", "16.3": "2023-11-16", "16.2": "2023-10-22", "16.1": "2023-09-22", "16.0": "2023-08-22", "15.11": "2023-07-22", "15.10": "2023-06-22", "15.9": "2023-05-22", "15.8": "2023-04-22", "15.7": "2023-03-22", "15.6": "2023-02-22", "15.5": "2023-01-22", "15.4": "2022-12-22", "15.3": "2022-11-22", "15.2": "2022-10-22", "15.1": "2022-09-22", "15.0": "2022-08-22", "14.10": "2022-07-22", "14.9": "2022-06-22", "14.8": "2022-05-22", "14.7": "2022-04-22", "14.6": "2022-03-22", "14.5": "2022-02-22", "14.4": "2022-01-22", "14.3": "2021-12-22", "14.2": "2021-11-22", "14.1": "2021-10-22", "14.0": "2021-09-22", "13.12": "2021-08-22", "13.11": "2021-07-22", "13.10": "2021-06-22"}, "newest": "19.7"},
       {"items": ["macOS"], "slug": "macos", "cycles": {"27": false, "26": false, "15": false, "14": "2026-09-14", "13": "2025-09-15", "12": "2024-09-16", "11": "2026-02-02", "10.15": "2026-02-02", "10.14": "2021-10-25", "10.13": "2020-12-01", "10.12": "2019-10-01", "10.11": "2018-12-01"}, "newest": "27"},
-      {"items": ["Ubuntu"], "slug": "ubuntu", "cycles": {"26.10": "2027-07-15", "26.04": "2031-05-29", "25.10": "2026-07-01", "25.04": "2026-01-17", "24.10": "2025-07-10", "24.04": "2029-05-31", "23.10": "2024-07-12", "23.04": "2024-01-20", "22.10": "2023-07-20", "22.04": "2027-06-01", "21.10": "2022-07-14", "21.04": "2022-01-20", "20.10": "2021-07-22", "20.04": "2025-05-31", "19.10": "2020-07-06", "19.04": "2020-01-23", "18.10": "2019-07-18", "18.04": "2023-05-31", "17.10": "2018-07-19", "17.04": "2018-01-13", "16.04": "2021-04-02", "14.04": "2019-04-02"}, "newest": "26.04"},
+      {"items": ["Ubuntu"], "slug": "ubuntu", "cycles": {"26.10": "2027-07-15", "26.04": "2031-05-29", "25.10": "2026-07-09", "25.04": "2026-01-15", "24.10": "2025-07-10", "24.04": "2029-05-31", "23.10": "2024-07-12", "23.04": "2024-01-20", "22.10": "2023-07-20", "22.04": "2027-06-01", "21.10": "2022-07-14", "21.04": "2022-01-20", "20.10": "2021-07-22", "20.04": "2025-05-31", "19.10": "2020-07-06", "19.04": "2020-01-23", "18.10": "2019-07-18", "18.04": "2023-05-31", "17.10": "2018-07-19", "17.04": "2018-01-13", "16.04": "2021-04-02", "14.04": "2019-04-02"}, "newest": "26.04"},
       {"items": ["Debian"], "slug": "debian", "cycles": {"13": "2030-06-30", "12": "2028-06-30", "11": "2026-08-31", "10": "2024-06-30", "9": "2022-07-01", "8": "2020-06-30", "7": "2018-05-31"}, "newest": "13"},
       {"items": ["Red Hat Enterprise Linux"], "slug": "rhel", "cycles": {"10": "2035-05-31", "9": "2032-05-31", "8": "2029-05-31", "7": "2024-06-30", "6": "2020-11-30"}, "newest": "10"},
       {"items": ["AlmaLinux"], "slug": "almalinux", "cycles": {"10": "2035-05-31", "9": "2032-05-31", "8": "2029-05-31"}, "newest": "10"},
