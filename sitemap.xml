@@ -18,6 +18,8 @@
   <url><loc>https://amiaffected.now/advisories/gitlab/</loc></url>
   <url><loc>https://amiaffected.now/advisories/wordpress/</loc></url>
   <url><loc>https://amiaffected.now/advisories/drupal/</loc></url>
+  <url><loc>https://amiaffected.now/advisories/teamcity/</loc></url>
+  <url><loc>https://amiaffected.now/advisories/typo3/</loc></url>
   <url><loc>https://amiaffected.now/advisories/nextcloud-collabora-code/</loc></url>
   <url><loc>https://amiaffected.now/advisories/google-chrome-chromium/</loc></url>
   <url><loc>https://amiaffected.now/advisories/microsoft-edge/</loc></url>
@@ -35,6 +37,7 @@
   <url><loc>https://amiaffected.now/advisories/psqlodbc/</loc></url>
   <url><loc>https://amiaffected.now/advisories/pgadmin-4/</loc></url>
   <url><loc>https://amiaffected.now/advisories/linux-kernel-exploited/</loc></url>
+  <url><loc>https://amiaffected.now/advisories/linux-kernel-bpf-reuseport/</loc></url>
   <url><loc>https://amiaffected.now/advisories/linux-kernel-remote-tcp/</loc></url>
   <url><loc>https://amiaffected.now/advisories/php-distro-packages/</loc></url>
   <url><loc>https://amiaffected.now/advisories/nginx/</loc></url>
@@ -49,6 +52,8 @@
   <url><loc>https://amiaffected.now/advisories/zammad/</loc></url>
   <url><loc>https://amiaffected.now/advisories/litellm/</loc></url>
   <url><loc>https://amiaffected.now/advisories/litellm-proxy/</loc></url>
+  <url><loc>https://amiaffected.now/advisories/vite-dev-server/</loc></url>
+  <url><loc>https://amiaffected.now/advisories/vite-vite-plus/</loc></url>
   <url><loc>https://amiaffected.now/advisories/ruby-on-rails/</loc></url>
   <url><loc>https://amiaffected.now/advisories/log4shell-log4j/</loc></url>
   <url><loc>https://amiaffected.now/advisories/spring4shell-spring-framework/</loc></url>
