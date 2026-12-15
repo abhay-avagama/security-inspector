@@ -36,6 +36,10 @@ h2[id]{scroll-margin-top:4.5rem}
 <main>
 <h1>Changelog</h1>
 <p>What the tool checks, and when each check went live. New exploited bugs usually land within a day of disclosure. Follow along with the <a href="/changelog.xml">RSS feed</a>.</p>
+<h2 id="2026-12-16">16 December 2026</h2>
+<ul class="log">
+<li><b>The permission check also reads your shell aliases</b>. Agent settings files aren&#x27;t the only place an agent gets told to stop asking. A line like alias cc=&#x27;claude --dangerously-skip-permissions&#x27; in .zshrc does the same, and no settings file shows it. The agent check now reads your shell startup files (zsh, bash, .profile and fish) for the Claude Code and Codex flags that skip approvals, and lists each one with its file and line. A reader asked about this under our MCP checklist, and it was a fair gap. <a class="muted" href="https://github.com/abhay-avagama/security-inspector/commit/3886a7d">3886a7d</a></li>
+</ul>
 <h2 id="2026-12-15">15 December 2026</h2>
 <ul class="log">
 <li><b>Your agent setup, checked every 15 minutes</b>. The installed copy on a Mac already ran every 6 hours. Six hours is a long time when a new MCP server can start the moment an agent adds it, so --install now writes a second LaunchAgent that checks only the AI agent setup every 15 minutes: MCP servers, skills, hooks, permissions and the installed Claude Code and Codex, against the signed list already on disk. It fetches nothing and keeps its own state, so the 6-hour comparison isn&#x27;t disturbed, and a quiet run shows nothing. We first planned to watch the config folders instead, but claude mcp add writes ~/.claude.json, which changes all the time, and Apple&#x27;s own documentation calls folder watching unreliable. What to know: it doesn&#x27;t walk your projects, so a new .mcp.json in a project waits for the 6-hour run. Linux gets a cron line for the same check. <a class="muted" href="https://github.com/abhay-avagama/security-inspector/commit/2541d97">2541d97</a></li>
