@@ -131,7 +131,12 @@ STEP="checking main is a signed release"  # an unsigned advisories.json on main 
 STEP="refreshing the agent feed from OSV"
 # shellcheck disable=SC2086  # the test harness swaps in a fake refresh; the LaunchAgent never sets it
 "$PY" -E -s -B ${AMIAFFECTED_TEST_REFRESH:-.github/watch.py --refresh-agent-feed} >/dev/null
-if $GIT diff --quiet; then
+# the refresh always stamps a new "checked"; a release needs a package change (freshness is judged by release.released)
+if $GIT diff --quiet || "$PY" -I -B -c "import json, sys
+a, b = (json.load(open(p))['agent_feed'] for p in sys.argv[1:])
+a.pop('checked', None), b.pop('checked', None)
+sys.exit(0 if a == b else 1)" "$TMP/old/advisories.json" advisories.json; then
+  $GIT checkout -q -- .
   echo "$(date -u +%FT%TZ) nothing new"
   exit 0
 fi

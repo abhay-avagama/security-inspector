@@ -65,6 +65,8 @@ rmdir "$HOME/.local/share/amiaffected-release/lock"
 AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run || fail "nothing new should exit 0: $(cat "$T/out")"
 [ "$(head)" = "$before" ] || fail "nothing new pushed something"
 grep -q "nothing new" "$T/out" || fail "no log line"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py touch" run || fail "a refresh with no package change should exit 0: $(cat "$T/out")"
+grep -q "nothing new" "$T/out" && [ "$(head)" = "$before" ] || fail "only the checked time changed, and it shipped: $(cat "$T/out")"
 
 AMIAFFECTED_TEST_REFRESH="$T/feed.py remove" run && fail "a removal shipped"
 grep -q "removed or renamed" "$T/out" || fail "gate reason missing: $(cat "$T/out")"
