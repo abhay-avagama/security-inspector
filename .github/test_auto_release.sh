@@ -138,6 +138,7 @@ grep -q evil-test-mcp "$d/advisories.json" || fail "the new package isn't in ori
 git --git-dir="$T/origin.git" log -1 --format=%s main | grep -q "^Data release (auto)" || fail "commit message"
 
 # the push landed but the job died before recording it: its own last commit still counts
+[ -s "$HOME/.local/share/amiaffected-release/shipped_sha" ] || fail "the job didn't record its own commit"
 echo junk > "$HOME/.local/share/amiaffected-release/data_sha"
 AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run || fail "an unrecorded push of its own blocked the job: $(cat "$T/out")"
 rm "$HOME/.local/share/amiaffected-release/data_sha"
@@ -154,6 +155,10 @@ AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "an old signed advisories.
 grep -q "isn't the one last pinned" "$T/out" || fail "replay not said: $(cat "$T/out")"
 [ "$(head)" = "$before" ] || fail "the replay shipped"
 sh "$T/src/.github/auto-release.sh" --pin "$before" > "$T/pin" && fail "pinned an older advisories.json"
+# a clone that already holds unpinned data (it was cloned after the replay landed) doesn't make it trusted
+git -C "$HOME/.local/share/amiaffected-release/repo" fetch -q && git -C "$HOME/.local/share/amiaffected-release/repo" checkout -q -f -B main origin/main
+AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "a replay in the clone's HEAD was trusted"
+[ "$(head)" = "$before" ] || fail "the replay shipped from the clone"
 grep -q "older than the one pinned" "$T/pin" || fail "replay pin not said: $(cat "$T/pin")"
 
 if [ -n "$REAL_SOCK" ]; then  # the key never went into the agent everyone else uses

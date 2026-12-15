@@ -112,8 +112,8 @@ if [ "$(code_id origin/main)" != "$(cat "$BASE/pinned" 2>/dev/null)" ]; then  # 
 fi
 STEP="checking advisories.json is the one last pinned or shipped"
 [ -s "$BASE/data_sha" ] || { STEP="finding the pinned advisories.json (run: sh .github/auto-release.sh --pin <commit>)"; exit 1; }
-if [ "$(data_id origin/main)" != "$(cat "$BASE/data_sha")" ] && [ "$(data_id origin/main)" != "$(data_id HEAD)" ]; then
-  # HEAD is this job's own last commit: a push that landed but wasn't recorded still counts
+if [ "$(data_id origin/main)" != "$(cat "$BASE/data_sha")" ] && [ "$(data_id origin/main)" != "$(cat "$BASE/shipped_sha" 2>/dev/null)" ]; then
+  # shipped_sha is written right after this job's own commit: a push that landed but wasn't recorded still counts
   say "Needs you: advisories.json on main isn't the one last pinned or shipped by this job. Check it, then: sh .github/auto-release.sh --pin <commit>"
   SAID=1
   exit 1
@@ -168,6 +168,7 @@ $GIT diff --quiet origin/main -- secinspect.py secinspect.py.sig run
 STEP="committing"
 $GIT add -A
 $GIT commit -q -m "Data release (auto): $what"
+data_id HEAD > "$BASE/shipped_sha"
 STEP="pushing (someone else may have pushed first; the next run tries again)"
 $GIT push -q origin main
 data_id HEAD > "$BASE/data_sha"
