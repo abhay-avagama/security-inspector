@@ -10,7 +10,7 @@ import sys
 import tarfile
 import tempfile
 
-from secinspect import (ADVISORIES, AAA, CHROMIUM, INTERMEDIATES, MCP, ROOTS, agent_config_rows, by_branch, check_hooks, check_iocs, check_skill_changes, watch_diff, watch_message, check_skills, skill_file_findings, chain_accepts, check_mcp, env_rows, ssh_key_encrypted, unpinned, check_overrides, check_version,
+from secinspect import (ADVISORIES, AAA, CHROMIUM, INTERMEDIATES, MCP, ROOTS, agent_config_rows, by_branch, check_hooks, shell_flag_rows, check_iocs, check_skill_changes, watch_diff, watch_message, check_skills, skill_file_findings, chain_accepts, check_mcp, env_rows, ssh_key_encrypted, unpinned, check_overrides, check_version,
                         chromium_version, distro_status, fix_for, installed, inspect_file, ver,
                         fix_hint, fix_plan, html_report, share_line, new_cves, nums, os_release, pem, roots_in, scan_files,
                         scan_image_tar, test_bundle, upstream, version_status, ELECTRON, check_electron)
@@ -1212,6 +1212,14 @@ def test_skills():
         open(f"{h}/.claude/plugins/cache/p/1/hooks/hooks.json", "w").write(
             '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "\\"/Apps/My Tool/gk\\" hook run"}]}]}}')
         assert [r[2] for r in check_hooks(home=h)] == ["gk"]
+        open(f"{h}/.zshrc", "w").write("# alias claude='claude --dangerously-skip-permissions'\nexport X=1\n"
+                                       "alias cc='claude --dangerously-skip-permissions'\n")
+        os.makedirs(f"{h}/.config/fish")
+        open(f"{h}/.config/fish/config.fish", "w").write("function cx; codex --dangerously-bypass-approvals-and-sandbox $argv; end\n")
+        open(f"{h}/.bashrc", "w").write("alias c='claude --permission-mode plan'\n")  # asks before acting: fine
+        got = [(r[0], r[1].replace(h, "~"), r[2], r[3]) for r in shell_flag_rows(home=h)]
+        assert got == [("AI agent: permissions", "~/.zshrc, line 3", "--dangerously-skip-permissions", "REVIEW"),
+                       ("AI agent: permissions", "~/.config/fish/config.fish, line 1", "--dangerously-bypass-approvals-and-sandbox", "REVIEW")], got
 
 
 def test_skill_changes():

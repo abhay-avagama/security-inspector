@@ -1300,6 +1300,28 @@ def check_hooks(home=HOME):
     return rows or [(name, "-", "-", "NOT FOUND", "")]
 
 
+SKIP_FLAGS = ("--dangerously-skip-permissions", "--permission-mode bypassPermissions", "--permission-mode=bypassPermissions",
+              "--dangerously-bypass-approvals-and-sandbox")
+RC_FILES = (".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".bash_aliases", ".profile", ".config/fish/config.fish")
+
+
+def shell_flag_rows(home=HOME):
+    """An alias or function in a shell startup file that starts Claude Code or Codex without asking: no settings file shows it."""
+    rows = []
+    for rc in RC_FILES:
+        p = os.path.join(home, rc)
+        try:
+            lines = open(p, errors="replace").read().splitlines()
+        except OSError:
+            continue
+        for n, line in enumerate(lines, 1):
+            flag = next((f for f in SKIP_FLAGS if f in line), None)
+            if flag and not line.lstrip().startswith("#"):
+                rows.append(("AI agent: permissions", f"{p}, line {n}", flag, "REVIEW",
+                             "a shell alias or function starts the agent without asking: drop the flag, or keep it for a throwaway container"))
+    return rows
+
+
 def check_iocs(home=HOME):
     """Traces a known malware campaign leaves on disk. Reports which file matched, never its contents."""
     rows = []
@@ -1447,7 +1469,7 @@ def check_mcp(rows):
                 out += agent_config_rows(p, open(p, "rb").read())
             except OSError:
                 pass
-    out += check_ssh_keys()
+    out += check_ssh_keys() + shell_flag_rows()
     for name in (MCP["name"], "AI agent: unpinned MCP servers", "AI agent: permissions", "AI agent: secrets in reach"):
         if not any(r[0] == name for r in rows + out):
             out.append((name, "-", "-", "NOT FOUND", ""))
