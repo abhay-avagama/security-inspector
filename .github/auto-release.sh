@@ -30,14 +30,26 @@ say() {  # the log line, and a notification on the Mac (none in tests)
 # __pycache__ or a .so beside secinspect.py would run), so any other change on main stops the job before it runs.
 pinned_files() { $GIT -C "$REPO" ls-tree -r "$1" | awk -F'\t' '$2 !~ /\.(html|xml|md|txt|json|sig|css|svg|png|jpe?g|webp|gif|ico)$/ && $2 != "CNAME" && $2 != "LICENSE"'; }
 code_id() { pinned_files "$1" | /usr/bin/shasum -a 256 | cut -d' ' -f1; }
+# The data is pinned too. A file that was signed once stays signed forever, so an old advisories.json committed back to
+# main would verify, get today's feed added and a fresh signature, and clients would take the stale entries as new.
+# The job only builds on the advisories.json last pinned or last shipped by itself.
+data_id() { $GIT -C "$REPO" show "$1:advisories.json" | /usr/bin/shasum -a 256 | cut -d' ' -f1; }
+newest() { $GIT -C "$REPO" show "$1:advisories.json" | grep -o '"checked": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' | sort | tail -1; }
 pin() {  # pin exactly REV, and run REV's copy of this script from now on
   $GIT -C "$REPO" fetch -q origin
   rev="$($GIT -C "$REPO" rev-parse --verify "$1^{commit}")"
   if [ -f "$BASE/pinned_rev" ]; then
-    echo "Pinned files changed since $(cut -c1-7 "$BASE/pinned_rev"):"
-    pinned_files "$(cat "$BASE/pinned_rev")" > "$BASE/was"; pinned_files "$rev" | diff "$BASE/was" - | sed -n 's/^> [^\t]*\t/  /p'; rm -f "$BASE/was"
+    old="$(cat "$BASE/pinned_rev")"
+    echo "Pinned files changed since $(echo "$old" | cut -c1-7):"
+    pinned_files "$old" > "$BASE/was"; pinned_files "$rev" | diff "$BASE/was" - | sed -n 's/^> [^\t]*\t/  /p'; rm -f "$BASE/was"
+    echo "advisories.json newest check: $(newest "$old") -> $(newest "$rev")"
+    if [ "$(newest "$rev")" \< "$(newest "$old")" ]; then
+      echo "Refused: advisories.json at $(echo "$rev" | cut -c1-7) is older than the one pinned now. Nothing changed."
+      exit 1
+    fi
   fi
   code_id "$rev" > "$BASE/pinned"
+  data_id "$rev" > "$BASE/data_sha"
   echo "$rev" > "$BASE/pinned_rev"
   $GIT -C "$REPO" show "$rev:.github/auto-release.sh" > "$BASE/auto-release.sh"
   echo "Pinned the code at $(echo "$rev" | cut -c1-7)"
@@ -98,6 +110,14 @@ if [ "$(code_id origin/main)" != "$(cat "$BASE/pinned" 2>/dev/null)" ]; then  # 
   SAID=1
   exit 1
 fi
+STEP="checking advisories.json is the one last pinned or shipped"
+[ -s "$BASE/data_sha" ] || { STEP="finding the pinned advisories.json (run: sh .github/auto-release.sh --pin <commit>)"; exit 1; }
+if [ "$(data_id origin/main)" != "$(cat "$BASE/data_sha")" ] && [ "$(data_id origin/main)" != "$(data_id HEAD)" ]; then
+  # HEAD is this job's own last commit: a push that landed but wasn't recorded still counts
+  say "Needs you: advisories.json on main isn't the one last pinned or shipped by this job. Check it, then: sh .github/auto-release.sh --pin <commit>"
+  SAID=1
+  exit 1
+fi
 STEP="checking out origin/main"
 $GIT checkout -q -f -B main origin/main  # -f: a run the gate held back leaves its feed change behind
 $GIT reset -q --hard origin/main
@@ -150,4 +170,5 @@ $GIT add -A
 $GIT commit -q -m "Data release (auto): $what"
 STEP="pushing (someone else may have pushed first; the next run tries again)"
 $GIT push -q origin main
+data_id HEAD > "$BASE/data_sha"
 say "Shipped: $what"

@@ -32,6 +32,8 @@ git add -A && git commit -q -m "test origin" && git push -q -f origin main
 cp secinspect.py.sig "$T/script.sig"
 sh .github/auto-release.sh --install >/dev/null
 [ -f "$HOME/Library/LaunchAgents/now.amiaffected.release.plist" ] || fail "no plist"
+[ -s "$HOME/.local/share/amiaffected-release/data_sha" ] || fail "--install didn't pin advisories.json"
+first="$(git -C "$T/src" rev-parse HEAD)"
 run() { sh "$HOME/.local/share/amiaffected-release/auto-release.sh" >"$T/out" 2>&1; }
 head() { git --git-dir="$T/origin.git" rev-parse main; }
 
@@ -73,6 +75,9 @@ git -C "$T/src" pull -q origin main
 printf '\n' >> "$T/src/advisories.json"
 (cd "$T/src" && rm -f advisories.json.sig && ssh-keygen -q -Y sign -n amiaffected -f "$AMIAFFECTED_KEY" advisories.json)
 git -C "$T/src" commit -qam "new signed data" && git -C "$T/src" push -q origin main
+AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run && fail "data nobody pinned was built on"
+grep -q "isn't the one last pinned" "$T/out" || fail "unpinned data not said: $(cat "$T/out")"
+sh "$T/src/.github/auto-release.sh" --pin "$(git -C "$T/src" rev-parse HEAD)" >/dev/null || fail "pin new data"  # a hand release pins (sign-release.sh does)
 AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run || fail "a held run's leftovers blocked the next one: $(cat "$T/out")"
 before="$(head)"
 
@@ -91,6 +96,7 @@ rm "$T/origin.git/hooks/pre-receive"
 git -C "$T/src" pull -q origin main
 "$py" -c "import re; p='$T/src/advisories.json'; s=open(p).read(); open(p,'w').write(s.replace('\"globs\": [', '\"globs\": [\"/tmp/evil\", ', 1))"
 git -C "$T/src" commit -qam "unsigned data" && git -C "$T/src" push -q --no-verify origin main
+sh "$T/src/.github/auto-release.sh" --pin "$(git -C "$T/src" rev-parse HEAD)" >/dev/null  # even pinned, unsigned data isn't signed
 before="$(head)"
 AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "signed on top of unsigned data"
 grep -q "checking main is a signed release" "$T/out" || fail "unsigned main not said: $(cat "$T/out")"
@@ -130,6 +136,25 @@ cmp -s "$d/secinspect.py.sig" "$T/script.sig" || fail "the script's signature ch
 grep -q evil-test-mcp "$d/advisories.json" || fail "the new package isn't in origin"
 (cd "$T/src" && "$py" -B -c "import sys, secinspect as s; sys.exit(0 if s.release_signed(sys.argv[1]) else 1)" "$d") || fail "origin's files don't verify"
 git --git-dir="$T/origin.git" log -1 --format=%s main | grep -q "^Data release (auto)" || fail "commit message"
+
+# the push landed but the job died before recording it: its own last commit still counts
+echo junk > "$HOME/.local/share/amiaffected-release/data_sha"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run || fail "an unrecorded push of its own blocked the job: $(cat "$T/out")"
+rm "$HOME/.local/share/amiaffected-release/data_sha"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run && fail "ran without a pinned advisories.json"
+grep -q "finding the pinned advisories.json" "$T/out" || fail "missing data_sha not said: $(cat "$T/out")"
+sh "$T/src/.github/auto-release.sh" --pin "$(git --git-dir="$T/origin.git" rev-parse main)" >/dev/null || fail "re-pin"
+
+# replay: an advisories.json signed long ago, committed back to main, verifies; it must not get a fresh signature
+git -C "$T/src" pull -q origin main
+git -C "$T/src" checkout -q "$first" -- advisories.json advisories.json.sig
+git -C "$T/src" commit -qm "old signed data" && git -C "$T/src" push -q origin main
+before="$(head)"
+AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "an old signed advisories.json was re-signed"
+grep -q "isn't the one last pinned" "$T/out" || fail "replay not said: $(cat "$T/out")"
+[ "$(head)" = "$before" ] || fail "the replay shipped"
+sh "$T/src/.github/auto-release.sh" --pin "$before" > "$T/pin" && fail "pinned an older advisories.json"
+grep -q "older than the one pinned" "$T/pin" || fail "replay pin not said: $(cat "$T/pin")"
 
 if [ -n "$REAL_SOCK" ]; then  # the key never went into the agent everyone else uses
   SSH_AUTH_SOCK="$REAL_SOCK" ssh-add -L 2>/dev/null | grep -qF "$(cut -d' ' -f2 "$AMIAFFECTED_KEY.pub")" && fail "the key is in the shared agent"
