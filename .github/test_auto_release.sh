@@ -18,7 +18,7 @@ git clone -q --bare "$src" "$T/origin.git"
 git clone -q "$T/origin.git" "$T/src"
 cd "$T/src"
 git checkout -q -B main
-cp "$src/.github/auto-release.sh" "$src/.github/release_gate.py" "$src/.github/pre-push" .github/  # the versions under test
+cp "$src/.github/auto-release.sh" "$src/.github/release_gate.py" "$src/.github/pre-push" "$src/.github/sign-release.sh" .github/  # the versions under test
 "$py" - "$(cat "$AMIAFFECTED_KEY.pub")" <<'EOF'
 import re, sys
 s = open("secinspect.py").read()
@@ -172,6 +172,16 @@ git -C "$HOME/.local/share/amiaffected-release/repo" fetch -q && git -C "$HOME/.
 AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "a replay in the clone's HEAD was trusted"
 [ "$(head)" = "$before" ] || fail "the replay shipped from the clone"
 grep -q "older than the one pinned" "$T/pin" || fail "replay pin not said: $(cat "$T/pin")"
+
+# sign-release.sh, a hand release: the key comes from a private agent (the Keychain on the Mac), no passphrase
+cd "$T/src" && git pull -q origin main
+echo "# a code change" >> secinspect.py && "$py" -B changelog.py >/dev/null && git commit -qam "a code change"
+mv "$AMIAFFECTED_KEY" "$T/key"  # only the agent can sign now: the passphrase path has no key file to read
+echo n | AMIAFFECTED_TEST_SIGN_LOAD="$T/key" sh .github/sign-release.sh > "$T/sign" 2>&1 || fail "sign-release: $(cat "$T/sign")"
+grep -q "Signed and committed" "$T/sign" && grep -q "Not pushed" "$T/sign" || fail "sign-release output: $(cat "$T/sign")"
+"$py" -B -c "import sys, secinspect as s; sys.exit(0 if s.release_signed('.') else 1)" || fail "sign-release's signatures don't verify"
+git log -1 --format=%s | grep -qx "Sign release" || fail "no Sign release commit"
+mv "$T/key" "$AMIAFFECTED_KEY"
 
 if [ -n "$REAL_SOCK" ]; then  # the key never went into the agent everyone else uses
   SSH_AUTH_SOCK="$REAL_SOCK" ssh-add -L 2>/dev/null | grep -qF "$(cut -d' ' -f2 "$AMIAFFECTED_KEY.pub")" && fail "the key is in the shared agent"
