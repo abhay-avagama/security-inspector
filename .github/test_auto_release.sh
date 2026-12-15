@@ -68,6 +68,14 @@ AMIAFFECTED_TEST_REFRESH="$T/feed.py remove" run && fail "a removal shipped"
 grep -q "removed or renamed" "$T/out" || fail "gate reason missing: $(cat "$T/out")"
 [ "$(head)" = "$before" ] || fail "a refused change reached origin"
 
+# a held run leaves its change in the clone; a new signed main must still check out over it
+git -C "$T/src" pull -q origin main
+printf '\n' >> "$T/src/advisories.json"
+(cd "$T/src" && rm -f advisories.json.sig && ssh-keygen -q -Y sign -n amiaffected -f "$AMIAFFECTED_KEY" advisories.json)
+git -C "$T/src" commit -qam "new signed data" && git -C "$T/src" push -q origin main
+AMIAFFECTED_TEST_REFRESH="$T/feed.py none" run || fail "a held run's leftovers blocked the next one: $(cat "$T/out")"
+before="$(head)"
+
 mv "$AMIAFFECTED_KEY" "$T/away"
 AMIAFFECTED_TEST_REFRESH="$T/feed.py add" run && fail "shipped without a key: $(cat "$T/out")"
 grep -q "loading the key" "$T/out" || fail "key failure not said: $(cat "$T/out")"

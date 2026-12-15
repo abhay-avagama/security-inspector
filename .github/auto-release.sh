@@ -98,7 +98,8 @@ if [ "$(code_id origin/main)" != "$(cat "$BASE/pinned" 2>/dev/null)" ]; then  # 
   SAID=1
   exit 1
 fi
-$GIT checkout -q -B main origin/main
+STEP="checking out origin/main"
+$GIT checkout -q -f -B main origin/main  # -f: a run the gate held back leaves its feed change behind
 $GIT reset -q --hard origin/main
 $GIT clean -qfdx
 $GIT archive origin/main | (cd "$TMP" && mkdir old && tar -x -C old)
