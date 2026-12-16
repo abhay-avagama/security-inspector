@@ -2760,8 +2760,9 @@ def resolved_private(path, data):
     out = set()
     for u in urls:
         host = urllib.parse.urlsplit(u).hostname
-        if host and host not in PUBLIC_NPM and (m := re.search(r"/((?:@|%40)[^/]+(?:/|%2[fF])[^/]+|[^/@%]+)/-/", u)):
-            out.add(urllib.parse.unquote(m[1]))
+        if host and host not in PUBLIC_NPM:
+            m = re.search(r"/((?:@|%40)[^/]+(?:/|%2[fF])[^/]+|[^/@%]+)/-/", u)
+            out.add(urllib.parse.unquote(m[1]) if m else "*")  # a private host in a shape we can't read: hold back the lot
     return out
 
 
@@ -2812,6 +2813,8 @@ def org_repo(full, branch, get, cache):
                 continue
             pkgs, (dev, resolved), data = parsed
             private_names |= resolved
+            if "*" in resolved:
+                scopes.add("*")
             if ORG_DEP.search(t["path"]):
                 rec["deps"] += 1
                 for k in pkgs:

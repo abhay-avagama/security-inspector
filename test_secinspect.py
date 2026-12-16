@@ -2415,6 +2415,7 @@ def test_org():
                         "node_modules/@x/y": {"version": "1.0.0", "resolved": "https://nexus.corp.example/npm/@x/y/-/y-1.0.0.tgz"},
                         "node_modules/left": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/left/-/left-1.0.0.tgz"}}}).encode()
     assert si.resolved_private("/a/package-lock.json", lockp) == {"internal-lib", "@x/y"}
+    assert si.resolved_private("/a/package-lock.json", b'{"packages":{"node_modules/z":{"version":"1.0.0","resolved":"https://git.corp.example/z.tgz"}}}') == {"*"}
     assert si.resolved_private("/a/yarn.lock", b'internal@^1:\n  version "1.0.0"\n  resolved "https://npm.corp.example/internal/-/internal-1.0.0.tgz#abc"\n') == {"internal"}
 
 
