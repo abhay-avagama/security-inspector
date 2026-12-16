@@ -2463,20 +2463,76 @@ OSV_VULN = "https://api.osv.dev/v1/vulns/{}"
 OSV_SEVERITY = {"CRITICAL": 0, "HIGH": 1, "MODERATE": 2, "MEDIUM": 2, "LOW": 3}
 
 
+def npm_lock(text):
+    """{(name, version): dev?} from a package-lock: v2/v3 "packages" (dev / devOptional), else v1's nested "dependencies" (dev),
+    walked without recursion so a hostile, deeply nested file can't stop the scan."""
+    j = json.loads(text)
+    out = {}
+    if isinstance(j.get("packages"), dict) and j["packages"]:
+        for k, v in j["packages"].items():
+            if "node_modules/" in k and isinstance(v, dict) and isinstance(v.get("version"), str):
+                key = (k.rsplit("node_modules/", 1)[1], v["version"])
+                out[key] = out.get(key, True) and bool(v.get("dev") or v.get("devOptional"))
+        return out
+    todo = [j.get("dependencies")]
+    while todo:
+        deps = todo.pop()
+        for n, d in (deps.items() if isinstance(deps, dict) else ()):
+            v = d.get("version") if isinstance(d, dict) else None
+            if isinstance(v, str) and re.match(r"\d", v):  # file:, git+ and URL versions aren't registry releases
+                out[(n, v)] = out.get((n, v), True) and bool(d.get("dev"))
+            if isinstance(d, dict):
+                todo.append(d.get("dependencies"))
+    return out
+
+
+def pom_packages(text):
+    """{(group:artifact, version): test scope?} for the dependencies one pom.xml names with a version, ${property} looked up in
+    the same file. ponytail: parent poms, BOMs and dependencyManagement imports aren't followed, so Java counts are a minimum."""
+    props = dict(re.findall(r"<([\w.\-]+)>([^<${}]+)</\1>", text))
+    out = {}
+    for body in re.findall(r"<dependency>(.*?)</dependency>", text, re.S):
+        tag = lambda t: (re.search(rf"<{t}>\s*([^<]*?)\s*</{t}>", body) or [None, ""])[1]
+        v = tag("version")
+        if m := re.fullmatch(r"\$\{([^}]+)\}", v):
+            v = props.get(m[1], "").strip()
+        if tag("groupId") and tag("artifactId") and re.match(r"\d", v):
+            out[(f"{tag('groupId')}:{tag('artifactId')}", v)] = tag("scope") == "test"
+    return out
+
+
+def dev_packages(path, data):
+    """{(ecosystem, name, version)} this file marks as needed only to build or test: package-lock (all versions), pnpm-lock
+    v6-v8 (dev: true), old poetry.lock (category = "dev"), pom.xml (test scope). Other formats carry no marker."""
+    base, text = os.path.basename(path), data.decode("utf-8", "replace")
+    try:
+        if base == "package-lock.json":
+            return {("npm", n, v) for (n, v), dev in npm_lock(text).items() if dev}
+        if base == "pom.xml":
+            return {("Maven", n, v) for (n, v), test in pom_packages(text).items() if test}
+    except (ValueError, AttributeError, RecursionError):
+        return set()
+    if base == "pnpm-lock.yaml":
+        return {("npm", n, v) for n, v in re.findall(r"(?m)^  '?/?(@?[^@\s'/][^@\s']*)[@/](\d[^\s:'(]*)[^\n]*:\n(?:    [^\n]*\n)*?    dev: true$", text)}
+    if base == "poetry.lock":
+        return {("PyPI", n, v) for n, v in re.findall(r'(?m)^name = "([^"]+)"\nversion = "([^"]+)"\n(?:[^\[\n][^\n]*\n)*?category = "dev"', text)}
+    return set()
+
+
 def lock_packages(path, data):
     """{(ecosystem, name, version)} pinned in one lockfile.
-    ponytail: format-shaped regexes like npm_versions, not full parsers; npm v1 lockfiles are skipped."""
+    ponytail: format-shaped regexes like npm_versions, not full parsers."""
     base, text, out = os.path.basename(path), data.decode("utf-8", "replace"), set()
     try:
         if base == "package-lock.json":
-            pk = json.loads(text).get("packages", {})
-            out = {("npm", k.rsplit("node_modules/", 1)[1], v["version"]) for k, v in pk.items()
-                   if "node_modules/" in k and isinstance(v, dict) and isinstance(v.get("version"), str)}
+            out = {("npm", n, v) for n, v in npm_lock(text)}
+        elif base == "pom.xml":
+            out = {("Maven", n, v) for n, v in pom_packages(text)}
         elif base == "Pipfile.lock":
             j = json.loads(text)
             out = {("PyPI", n, v["version"][2:]) for sec in ("default", "develop") for n, v in (j.get(sec) or {}).items()
                    if isinstance(v, dict) and str(v.get("version", "")).startswith("==")}
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):  # a file nested past Python's limit is skipped, not fatal
         return set()
     if base.startswith("requirements"):
         out = {("PyPI", n, v) for n, v in re.findall(r"(?m)^\s*([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*==\s*([\w.!+]+)", text)}

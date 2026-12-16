@@ -2229,6 +2229,38 @@ def test_skill_flags():
         assert [(r[2], r[3]) for r in got] == [("ClawHub's scanner: malicious", "REVIEW")] and "e/evil-copy 1.0.0" in got[0][4], got
 
 
+def test_lock_parsing_org():
+    import secinspect as si
+    v1 = json.dumps({"lockfileVersion": 1, "dependencies": {
+        "express": {"version": "4.17.1", "dependencies": {"qs": {"version": "6.7.0"}}},
+        "jest": {"version": "29.0.0", "dev": True, "dependencies": {"qs": {"version": "6.5.0", "dev": True}}},
+        "local": {"version": "file:../x"}, "gitdep": {"version": "git+https://e.example/x.git"}}}).encode()
+    assert si.lock_packages("/a/package-lock.json", v1) == {("npm", "express", "4.17.1"), ("npm", "qs", "6.7.0"), ("npm", "jest", "29.0.0"), ("npm", "qs", "6.5.0")}
+    assert si.dev_packages("/a/package-lock.json", v1) == {("npm", "jest", "29.0.0"), ("npm", "qs", "6.5.0")}
+    v3 = json.dumps({"lockfileVersion": 3, "packages": {"": {}, "node_modules/a": {"version": "1.0.0"}, "node_modules/b": {"version": "2.0.0", "dev": True},
+                                                       "node_modules/c": {"version": "3.0.0", "devOptional": True}, "node_modules/x/node_modules/a": {"version": "1.0.0", "dev": True}}}).encode()
+    assert si.dev_packages("/a/package-lock.json", v3) == {("npm", "b", "2.0.0"), ("npm", "c", "3.0.0")}  # a ships, even if a nested copy is dev
+    deep = lambda n: b'{"lockfileVersion":1,"dependencies":' + b'{"a":{"version":"1.0.0","dependencies":' * n + b"{}" + b"}}" * n + b"}"
+    assert si.lock_packages("/a/package-lock.json", deep(5000)) == {("npm", "a", "1.0.0")}  # deep but readable: walked without recursion
+    assert si.lock_packages("/a/package-lock.json", deep(150_000)) == set() == si.dev_packages("/a/package-lock.json", deep(150_000))  # past json's limit: skipped, no crash
+    assert si.lock_packages("/a/Pipfile.lock", b'{"default":' * 300_000 + b"{}" + b"}" * 300_000) == set()
+    pom = (b"<project><properties><jackson.version>2.8.9</jackson.version></properties><dependencies>"
+           b"<dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>${jackson.version}</version></dependency>"
+           b"<dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.12</version><scope>test</scope></dependency>"
+           b"<dependency><groupId>org.x</groupId><artifactId>managed</artifactId></dependency>"
+           b"<dependency><groupId>org.y</groupId><artifactId>unknown-prop</artifactId><version>${nope}</version></dependency>"
+           b"</dependencies></project>")
+    assert si.lock_packages("/j/pom.xml", pom) == {("Maven", "com.fasterxml.jackson.core:jackson-databind", "2.8.9"), ("Maven", "junit:junit", "4.12")}
+    assert si.dev_packages("/j/pom.xml", pom) == {("Maven", "junit:junit", "4.12")}
+    pnpm = (b"lockfileVersion: '6.0'\n\npackages:\n\n  /vite@5.4.0:\n    resolution: {integrity: sha512-x}\n    engines: {node: '>=18'}\n    dev: true\n\n"
+            b"  /react@18.3.1:\n    resolution: {integrity: sha512-y}\n    dev: false\n")
+    assert si.dev_packages("/p/pnpm-lock.yaml", pnpm) == {("npm", "vite", "5.4.0")}
+    poetry = (b'[[package]]\nname = "pytest"\nversion = "8.0.0"\ndescription = "x"\noptional = false\ncategory = "dev"\n\n'
+              b'[[package]]\nname = "requests"\nversion = "2.31.0"\ncategory = "main"\n')
+    assert si.dev_packages("/p/poetry.lock", poetry) == {("PyPI", "pytest", "8.0.0")}
+    assert si.dev_packages("/p/yarn.lock", b"x") == set()
+
+
 def test_exposure_link():
     import secinspect as si
     ports = {"7": {"*:5173"}}
@@ -2351,4 +2383,5 @@ if __name__ == "__main__":
     test_docker_image()
     test_docker_oversized_member_skipped()
     test_exposure_link()
+    test_lock_parsing_org()
     print("ok")
