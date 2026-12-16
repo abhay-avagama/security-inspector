@@ -1091,6 +1091,7 @@ def npm_package_rows(package, version, get, limits):
 
 
 PYPI = "https://pypi.org/pypi/"
+INDEX_FLAG = "names another index"
 UV_INDEX_ENV = ("UV_DEFAULT_INDEX", "UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS")
 UV_INDEX_KEY = re.compile(r"""(?m)^\s*(?:\[\[?\s*(?:tool\.uv\.)?index\b|["']?(?:[\w-]+\.)*(?:index|index-url|extra-index-url|default-index|find-links)["']?\s*=)""")
 # ponytail: loose on purpose, read over the whole command (env prefixes, `-e KEY=value`, add-json's env, uv tool install's options):
@@ -1104,7 +1105,7 @@ def private_index(src, home=HOME, cwd="."):
     config files (user, system, and uv.toml / pyproject [tool.uv] up the tree). ponytail: any index setting counts, even one
     that names pypi.org, so a private one is never missed."""
     if m := UV_INDEX_WORD.search(src):
-        return f"the command sets {m[0].split('=')[0][:40]}"
+        return f"the command sets {m[0].split('=')[0][:40]}"  # pypi_rows tells this one apart: it's said, not silent
     if var := next((v for v in UV_INDEX_ENV + ("UV_CONFIG_FILE",) if os.environ.get(v)), None):
         return f"{var} is set"
     files = [os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "uv", "uv.toml"), "/etc/uv/uv.toml"]
@@ -1128,8 +1129,12 @@ def pypi_rows(src, package, exact, hit, get, home, cwd):
     """A PyPI server (uvx): the feed, then the release date from pypi.org's JSON for the hold. The code isn't downloaded."""
     item = f"PyPI {package}"
     if why := private_index(src, home, cwd):
-        return [hit] if hit else [(MCP_CHECK, item, exact or "-", "OK", f"no advisory in the feed; may install from a private index ({why}), "
-                                   "so its name wasn't sent to pypi.org and the release date wasn't checked")]
+        # set in the install command itself: said as a flag (the hook only mentions it), since the command is the agent's text
+        # and could be steering around the check; set in uv's own config or environment: that's the machine's setup, so OK
+        said = why.startswith("the command")
+        return ([hit] if hit else []) + [(MCP_CHECK, item, INDEX_FLAG if said else "-", "REVIEW" if said else "OK",
+                f"no advisory in the feed; may install from a private index ({why}), so its name wasn't sent to pypi.org and the release "
+                "date wasn't checked" + ("; check you meant that index" if said else ""))]
     note = ["no advisory in the feed; the code wasn't downloaded (npm packages only)"]
     try:
         doc = json.loads(get(PYPI + urllib.parse.quote(package) + "/json", 10_000_000))
@@ -1300,8 +1305,10 @@ def segment_targets(seg, depth):
         found += [("mcp" if "mcp" in w.lower() else "feed", w) for w in rest[1:] if not w.startswith("-")]
     elif prog == "uv" and rest[:2] == ["tool", "install"]:
         words = rest[2:]
-        opts = [w for i, w in enumerate(words) if w.startswith("-") or (i and words[i - 1] in UVX_VALUE_FLAGS)]
-        found += [("mcp" if "mcp" in w.lower() else "feed", shlex.join(["uvx", *opts, w])) for w in words if w not in opts]
+        at = {i for i, w in enumerate(words) if w.startswith("-") or (i and words[i - 1] in UVX_VALUE_FLAGS)}  # by position, not value
+        opts = [words[i] for i in sorted(at)]
+        found += [("mcp" if "mcp" in w.lower() else "feed", shlex.join(["uvx", *opts, w])) for i, w in enumerate(words) if i not in at]
+        found += [("feed", "uvx " + w) for i, w in enumerate(words) if i and words[i - 1] in ("--with", "--with-editable") and not w.startswith("-")]
     elif prog == "uvx" and "mcp" in shlex.join(rest).lower() and mcp_source(shlex.join(seg)):
         found.append(("mcp", shlex.join(seg)))
     return found
@@ -1312,8 +1319,7 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
     clean = lambda t: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(t))
     if not isinstance(data, dict) or data.get("tool_name") != "Bash":
         return None
-    command = str((data.get("tool_input") or {}).get("command", ""))
-    targets = install_targets(command)
+    targets = install_targets(str((data.get("tool_input") or {}).get("command", "")))
     if not targets:
         return None
     results = {}
@@ -1323,8 +1329,6 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
             hit = feed_row(MCP_CHECK, f"{pkg[0]} {pkg[1]}", pkg[1], pkg[0], pkg[1], pkg[2] if re.fullmatch(r"\d[\w.+-]*", pkg[2]) else "", pin="")
             if hit and hit[3] == "AFFECTED":
                 results[i] = [hit]
-        if pkg and pkg[0] == "PyPI" and i not in results and (why := private_index(command, cwd=data.get("cwd") or ".")):
-            results[i] = [(MCP_CHECK, f"PyPI {pkg[1]}", "-", "OK", f"may install from a private index ({why}), so its name wasn't sent to pypi.org")]
         if kind == "feed" and i not in results:
             results[i] = []  # not named like an MCP server: the feed check is all it gets
         elif kind == "unknown" and src == "a wrapped command":  # rare, and a bit suspicious: the user decides
@@ -2750,7 +2754,7 @@ def local(addr):
     return host.startswith(("127.", "[::1]", "[::ffff:127.")) or host == "localhost"
 
 
-def listening(lsof_out, path_of, skip=lambda path: path.startswith(("/System/", "/usr/libexec/", "/usr/sbin/"))):
+def listening(lsof_out, path_of, skip=lambda path: path.startswith(("/System/", "/usr/libexec/", "/usr/sbin/")), info=None):
     """One REVIEW row per program taking connections from other machines; Apple's own daemons are left out."""
     ports, pid = {}, None
     for line in lsof_out.splitlines():
@@ -2758,7 +2762,36 @@ def listening(lsof_out, path_of, skip=lambda path: path.startswith(("/System/", 
             pid = line[1:]
         elif line.startswith("n") and pid and not local(line[1:]):
             ports.setdefault(pid, set()).add(line[1:])
-    return listen_rows(ports, path_of, skip)
+    return listen_rows(ports, path_of, skip, info)
+
+
+def mac_proc_info(pids, read):
+    """{pid: (command line, cwd)} in two calls: ps (-ww, so long command lines aren't cut) and lsof's cwd."""
+    cmds, cwds, pid = {}, {}, None
+    for line in read("ps", "-ww", "-o", "pid=,command=", "-p", ",".join(pids)).splitlines():
+        p, _, c = line.strip().partition(" ")
+        cmds[p] = c.strip()
+    for line in read("lsof", "-a", "-d", "cwd", "-p", ",".join(pids), "-Fpn").splitlines():
+        if line.startswith("p"):
+            pid = line[1:]
+        elif line.startswith("n") and pid:
+            cwds[pid] = line[1:]
+    return {p: (cmds.get(p, ""), cwds.get(p, "")) for p in pids}
+
+
+def linux_proc_info(pids, proc="/proc"):
+    out = {}
+    for pid in pids:
+        try:
+            cmd = open(f"{proc}/{pid}/cmdline", "rb").read(1_000_000).replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            cmd = ""
+        try:
+            cwd = os.readlink(f"{proc}/{pid}/cwd")
+        except OSError:  # another user's process, without root
+            cwd = ""
+        out[pid] = (cmd, cwd)
+    return out
 
 
 def proc_exe(pid):
@@ -2768,7 +2801,7 @@ def proc_exe(pid):
         return ""
 
 
-def ss_listening(ss_out, exe=proc_exe):
+def ss_listening(ss_out, exe=proc_exe, info=None):
     """Linux: `ss -Hltnp`. Without root, other users' programs have no pid; they still get a row.
     sshd is left out: a server without it is the odd one."""
     ports, names = {}, {}
@@ -2781,17 +2814,96 @@ def ss_listening(ss_out, exe=proc_exe):
         names[pid] = m.group(1) if m else "a program run by another user (run as root to see which)"
         ports.setdefault(pid, set()).add(f[3])
     path_of = lambda pid: (pid and exe(pid)) or names[pid]
-    return listen_rows(ports, path_of, lambda path: os.path.basename(path) == "sshd")
+    return listen_rows(ports, path_of, lambda path: os.path.basename(path) == "sshd", info)
 
 
-def listen_rows(ports, path_of, skip):
-    rows = []
-    for pid, addrs in sorted(ports.items()):
-        path = path_of(pid) or f"pid {pid}"
-        if not skip(path):
-            rows.append((LISTENING, path, ", ".join(sorted(addrs)), "REVIEW",
-                         "takes connections from other machines on your network; check you meant that"))
+def listen_rows(ports, path_of, skip, info=None):
+    """info(pids) -> {pid: (command line, cwd)}: when given, a listener that serves a package with an advisory gets that verdict."""
+    rows, seen = [], {}
+    shown = [(pid, addrs, path_of(pid) or f"pid {pid}") for pid, addrs in sorted(ports.items())]
+    shown = [x for x in shown if not skip(x[2])]
+    try:
+        seen = info([pid for pid, _, _ in shown if pid]) if info and SERVER_PKGS else {}
+    except Exception:  # ponytail: linking is a bonus; the plain listening rows must survive it
+        seen = {}
+    for pid, addrs, path in shown:
+        addr = ", ".join(sorted(addrs))
+        row, note = server_row(pid, path, addr, *seen.get(pid, ("", "")))
+        rows.append(row or (LISTENING, path, addr, "REVIEW", "takes connections from other machines on your network; check you meant that" + note))
     return rows
+
+
+# A dev server only matters for some advisories when it listens on the network (Vite's CVE-2026-140097). The listener's command
+# line and folder say which installed copy it runs, so "pins a bad vite" becomes "a bad vite is serving the network right now".
+# Driven by an advisory's "server" field: bins (program names that serve), not (words that mean it doesn't: vite preview),
+# with (a second package the fix also needs, from a version prefix on).
+SERVER_PKGS = [p for p in PACKAGES if isinstance(p.get("server"), dict) and p.get("ecosystem") == "npm"]
+SERVING = ": serving the network now"
+RUNTIMES = ("node", "bun", "deno")
+
+
+def pkg_dir(pkg, start):
+    """Node's lookup upward from start: the real folder of <pkg>, or ""."""
+    d = os.path.abspath(start)
+    for _ in range(60):
+        cand = os.path.join(d, pkg) if os.path.basename(d) == "node_modules" else os.path.join(d, "node_modules", pkg)
+        if os.path.isfile(os.path.join(cand, "package.json")):
+            return os.path.realpath(cand)
+        d, last = os.path.dirname(d), d
+        if d == last:
+            break
+    return ""
+
+
+def pkg_version(d):
+    try:
+        v = json.load(open(os.path.join(d, "package.json"))).get("version")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return v if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+[\w.+-]*", v) else ""
+
+
+def server_row(pid, path, addr, cmd, cwd):
+    """(advisory row or None, note for the plain listening row) for one listening process."""
+    words, notes = cmd.split(), ""
+    for adv in SERVER_PKGS:
+        srv, pkg = adv["server"], adv["package"]
+        d = ""
+        for w in words:  # a path on the command line first: node_modules/.bin/vite resolves into the package (pnpm's too)
+            if "/" in w:
+                m = re.search(rf"^(.*/node_modules/{re.escape(pkg)})/", os.path.realpath(os.path.join(cwd or "/", w)))
+                if m and os.path.isfile(m[1] + "/package.json"):
+                    d = m[1]
+                    break
+        d = d or (pkg_dir(pkg, cwd) if cwd else "")
+        v = pkg_version(d) if d else ""
+        if not v:
+            continue
+        bad, extra = pkg_bad(adv, v), ""
+        if (w := srv.get("with")) and v.startswith(w["from"]):
+            wv = pkg_version(pkg_dir(w["package"], d))
+            extra = f" with {w['package']} {wv or '(unreadable)'}"
+            bad = bad or (bool(wv) and pkg_bad(w, wv))
+            unsure = not wv and not bad
+        else:
+            unsure = False
+        named = any(re.fullmatch(rf"{re.escape(b)}(?:\.[cm]?js)?", os.path.basename(x)) for x in words for b in srv["bins"])
+        serves = named and not set(words) & set(srv.get("not", ()))
+        runtime = os.path.basename(path) in RUNTIMES or bool(words) and os.path.basename(words[0]) in RUNTIMES
+        proj = cwd or d.split("/node_modules/")[0]
+        cves = ", ".join(adv.get("cves", [])) or adv["name"]
+        what = f"{pkg} {v}{extra}"
+        if bad and serves:
+            return (adv["name"] + SERVING, proj, f"{v} on {addr}", "AFFECTED", f"{what} is serving {addr} (pid {pid}): the condition for {cves} "
+                    f"is met now, because it listens on the network; stop it or bind it to 127.0.0.1, then {adv['cleanup']}"), ""
+        if (bad or unsure) and (named or runtime):
+            why = f"couldn't read {srv['with']['package']}, which the fix also needs" if unsure else \
+                "the command line doesn't say it's the dev server" if not named else f"it runs as `{' '.join(set(words) & set(srv.get('not', ())))}`, which the advisory doesn't name"
+            return (adv["name"] + SERVING, proj, f"{v} on {addr}", "REVIEW", f"{what} sits in the folder of a program serving {addr} "
+                    f"(pid {pid}), so it may be exposed to {cves}: {why}; bind it to 127.0.0.1 or update ({adv['cleanup']})"), ""
+        if not bad and not unsure and named:
+            notes += f" ({what}: fixed for {cves})"
+    return None, notes
 
 
 RELOAD_SSH = "then: sudo systemctl reload ssh || sudo systemctl reload sshd"
@@ -2936,10 +3048,10 @@ def check_settings(read=run):
         rows.append(("Setting: automatic security updates", "/Library/Preferences/com.apple.SoftwareUpdate", "off" if off else "on",
                      "REVIEW" if off else "OK", "off: security fixes wait until someone installs them by hand" if off else ""))
         rows += listening(read("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pn"),
-                          lambda pid: read("ps", "-p", pid, "-o", "comm=").strip())
+                          lambda pid: read("ps", "-p", pid, "-o", "comm=").strip(), info=lambda pids: mac_proc_info(pids, read))
         return rows
     if sys.platform.startswith("linux"):
-        rows += ss_listening(read("ss", "-Hltnp"))
+        rows += ss_listening(read("ss", "-Hltnp"), info=linux_proc_info)
         rows += linux_hardening(read)
     if shutil.which("apt-get"):
         conf = "".join(open(f, errors="replace").read() for f in glob.glob("/etc/apt/apt.conf.d/*") if os.path.isfile(f))
@@ -3320,7 +3432,7 @@ def watch_message(new, fixed, first, rows, changed=()):
     lines = [head] + [f"PATCH  {x.split(' | ')[1]}: run --fix to apply it" for x in patch[:30]]
     lines += [f"CHANGED  {r[1]}: {r[2]} ({r[4]})" for r in list(changed)[:30]]
     lines += [f"UNCHECKED  {x}: listed last run and could not be checked this run, so it is not counted as fixed" for x in unsure[:30]]
-    lines += [f"NEW  {x}" for x in new[:30]] + [f"FIXED  {x}" for x in fixed[:30]]
+    lines += [f"NEW  {x}" for x in new[:30]] + [f"{'STOPPED' if x.split(' | ')[0].endswith(SERVING) else 'FIXED'}  {x}" for x in fixed[:30]]
     if len(new) + len(fixed) > 60:
         lines.append("... and more: run it by hand for the full list")
     return "\n".join(lines)

@@ -1973,7 +1973,7 @@ def test_mcp_check():
         # a private index: the name is never sent (the old promise for every uvx, now kept for these)
         for src in ("uvx --index-url https://pypi.corp.example/simple some-clean-mcp", "uvx --index=https://x.example some-clean-mcp", "uvx -i https://x some-clean-mcp"):
             (row,) = run(src, boom)
-            assert row[3] == "OK" and "wasn't sent to pypi.org" in row[4], (src, row)
+            assert row[2:4] == (si.INDEX_FLAG, "REVIEW") and "wasn't sent to pypi.org" in row[4], (src, row)
         os.environ["UV_INDEX_URL"] = "https://pypi.corp.example/simple"
         try:
             assert "UV_INDEX_URL is set" in run("uvx some-clean-mcp", boom)[0][4]
@@ -2117,14 +2117,20 @@ def test_hook():
     assert deny["hookSpecificOutput"]["permissionDecision"] == "deny" and "MAL-1" in deny["systemMessage"] and "remove it" not in deny["systemMessage"]
     assert reply(row("REVIEW", "runs a script at install"))["hookSpecificOutput"]["permissionDecision"] == "ask"
     assert reply(row("REVIEW", si.HOLD))["hookSpecificOutput"]["permissionDecision"] == "ask"
-    nope = lambda src, cwd: 1 / 0  # a private index anywhere in the command: pypi.org is never asked
-    for cmd in ("UV_INDEX_URL=https://corp.example claude mcp add a -- uvx fetch-mcp", "claude mcp add -e UV_INDEX=x a -- uvx fetch-mcp",
+    def nope(url, cap):
+        raise AssertionError("pypi.org asked despite a private index: " + url)
+    for cmd in ("claude mcp add -e UV_INDEX=x a -- uvx fetch-mcp",  # an index in the server's own install command: never asked, and said
                 """claude mcp add-json a '{"command":"uvx","args":["fetch-mcp"],"env":{"UV_DEFAULT_INDEX":"https://corp.example"}}'""",
                 "uv tool install --index-url https://corp.example fetch-mcp", "claude mcp add a -- uvx -ihttps://corp.example fetch-mcp",
                 "claude mcp add a -- uvx --config-file /x/uv.toml fetch-mcp"):
-        got = si.hook_reply(bash(cmd), mcp=nope)
-        assert got is None, (cmd, got)  # OK, so it stays out of the way; a fetch would have failed loudly ("the check failed")
+        got = si.hook_reply(bash(cmd), mcp=lambda src, cwd: si.mcp_check_rows(src, nope, cwd=cwd, npm=None))
+        assert "names another index" in got["systemMessage"] and "hookSpecificOutput" not in got, (cmd, got)
+    seen = []  # an unrelated -f elsewhere in the command doesn't switch the check off for the server
+    old = "2020-01-01T00:00:00+00:00"
+    pypi = lambda url, cap: seen.append(url) or json.dumps({"info": {"version": "1.0"}, "releases": {"1.0": [{"upload_time_iso_8601": old}]}}).encode()
+    assert si.hook_reply(bash("rm -f /tmp/x && claude mcp add a -- uvx fetch-mcp"), mcp=lambda src, cwd: si.mcp_check_rows(src, pypi, cwd=cwd, npm=None)) is None and seen
     assert si.install_targets("uv tool install --index-url https://corp.example fetch-mcp") == [("mcp", "uvx --index-url https://corp.example fetch-mcp")]
+    assert si.install_targets("uv tool install some-mcp --with evil-dep") == [("mcp", "uvx --with evil-dep some-mcp"), ("feed", "uvx evil-dep")]
     pinned = reply(row("REVIEW", si.HOLD_PINNED, "you pinned a release from 2 day(s) ago"))
     assert "hookSpecificOutput" not in pinned and "1 thing(s) worth a look" in pinned["systemMessage"], pinned
     flag = reply(row("REVIEW", "reads credentials"))
