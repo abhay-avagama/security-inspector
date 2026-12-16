@@ -2078,7 +2078,8 @@ def npm_versions(pat, data):
     """Resolved versions of one npm package in package-lock / pnpm-lock / yarn.lock / bun.lock.
     ponytail: format-shaped regexes, not parsers; they skip the ^ranges in package.json-style specs."""
     return set(re.findall(rb"node_modules/" + pat + rb'"\s*:\s*\{[^}]*?"version"\s*:\s*"([\d.]+)"', data)
-               + re.findall(rb"[/'\"\s]" + pat + rb"@(\d+\.\d+\.\d+)", data)
+               # a quote or space before the name, or before an old pnpm key's "/": never "@scope/" (@tailwindcss/vite isn't vite)
+               + re.findall(rb"(?:(?<=['\"\s])|(?<=['\"\s]/))" + pat + rb"@(\d+\.\d+\.\d+)", data)
                + re.findall(rb"\n\"?" + pat + rb"@[^\n]*:\n\s+version:? \"?(\d+\.\d+\.\d+)", data))
 
 

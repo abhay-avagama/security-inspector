@@ -325,6 +325,16 @@ def test_queue_dec16():
         assert rows("/p/package-lock.json", lock([("vite", v)])) == ([("Vite dev server", v, want)] if want else []), v
     assert rows("/p/package-lock.json", lock([("vite-plus", "1.5.0"), ("vite-plugin-react", "6.4.5")])) == [("Vite+ (vite-plus)", "1.5.0", "AFFECTED")]
     assert rows("/p/package-lock.json", lock([("vite-plus", "1.5.1")])) == []
+    # a scoped package named .../vite isn't vite: @tailwindcss/vite@4.3.5 was read as vite 4.3.5 (bun.lock, pnpm-lock)
+    bun = (b'{\n  "packages": {\n    "@tailwindcss/vite": ["@tailwindcss/vite@4.3.5", "", {}, "sha512-x"],\n'
+           b'    "vite": ["vite@8.4.2", "", {}, "sha512-y"],\n  }\n}\n')
+    assert rows("/p/bun.lock", bun) == []
+    assert rows("/p/bun.lock", bun.replace(b"vite@8.4.2", b"vite@8.3.5")) == [("Vite dev server", "8.3.5", "AFFECTED")]
+    pnpm = (b"packages:\n\n  '@tailwindcss/vite@4.2.1':\n    resolution: {integrity: sha512-x}\n\n"
+            b"  vite@8.3.7:\n    resolution: {integrity: sha512-y}\n")
+    assert rows("/p/pnpm-lock.yaml", pnpm) == []
+    old_pnpm = b"packages:\n\n  /@tailwindcss/vite@4.2.1:\n    resolution: {}\n\n  /vite@4.5.0:\n    resolution: {}\n"
+    assert rows("/p/pnpm-lock.yaml", old_pnpm) == [("Vite dev server", "4.5.0", "AFFECTED")]
 
 
 def test_zero_day():
