@@ -2117,6 +2117,14 @@ def test_hook():
     assert deny["hookSpecificOutput"]["permissionDecision"] == "deny" and "MAL-1" in deny["systemMessage"] and "remove it" not in deny["systemMessage"]
     assert reply(row("REVIEW", "runs a script at install"))["hookSpecificOutput"]["permissionDecision"] == "ask"
     assert reply(row("REVIEW", si.HOLD))["hookSpecificOutput"]["permissionDecision"] == "ask"
+    nope = lambda src, cwd: 1 / 0  # a private index anywhere in the command: pypi.org is never asked
+    for cmd in ("UV_INDEX_URL=https://corp.example claude mcp add a -- uvx fetch-mcp", "claude mcp add -e UV_INDEX=x a -- uvx fetch-mcp",
+                """claude mcp add-json a '{"command":"uvx","args":["fetch-mcp"],"env":{"UV_DEFAULT_INDEX":"https://corp.example"}}'""",
+                "uv tool install --index-url https://corp.example fetch-mcp", "claude mcp add a -- uvx -ihttps://corp.example fetch-mcp",
+                "claude mcp add a -- uvx --config-file /x/uv.toml fetch-mcp"):
+        got = si.hook_reply(bash(cmd), mcp=nope)
+        assert got is None, (cmd, got)  # OK, so it stays out of the way; a fetch would have failed loudly ("the check failed")
+    assert si.install_targets("uv tool install --index-url https://corp.example fetch-mcp") == [("mcp", "uvx --index-url https://corp.example fetch-mcp")]
     pinned = reply(row("REVIEW", si.HOLD_PINNED, "you pinned a release from 2 day(s) ago"))
     assert "hookSpecificOutput" not in pinned and "1 thing(s) worth a look" in pinned["systemMessage"], pinned
     flag = reply(row("REVIEW", "reads credentials"))

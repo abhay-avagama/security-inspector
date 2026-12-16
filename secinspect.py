@@ -1092,20 +1092,19 @@ def npm_package_rows(package, version, get, limits):
 
 PYPI = "https://pypi.org/pypi/"
 UV_INDEX_ENV = ("UV_DEFAULT_INDEX", "UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS")
-UV_INDEX_FLAGS = ("--index", "--index-url", "--default-index", "--extra-index-url", "--find-links", "-i", "-f")
-UV_INDEX_KEY = re.compile(r"(?m)^\s*(?:\[\[(?:tool\.uv\.)?index\]\]|(?:extra-)?index-url\s*=|default-index\s*=|find-links\s*=|index\s*=)")
+UV_INDEX_KEY = re.compile(r"""(?m)^\s*(?:\[\[?\s*(?:tool\.uv\.)?index\b|["']?(?:[\w-]+\.)*(?:index|index-url|extra-index-url|default-index|find-links)["']?\s*=)""")
+# ponytail: loose on purpose, read over the whole command (env prefixes, `-e KEY=value`, add-json's env, uv tool install's options):
+# any word that could point uv somewhere else counts, so an odd spelling (-ihttps://x, --index=...) fails closed
+UV_INDEX_WORD = re.compile(r"(?<![\w-])(?:-[if]\S*|--(?:extra-)?index\S*|--default-index\S*|--find-links\S*|--config-file\S*|--directory\S*|--project\S*)"
+                           r"|\bUV_(?:DEFAULT_INDEX|INDEX|INDEX_URL|EXTRA_INDEX_URL|FIND_LINKS|CONFIG_FILE|INDEX_\w+)\b")
 
 
 def private_index(src, home=HOME, cwd="."):
     """Where uvx would install from, if it may not be public PyPI; else "". From the command's own flags, uv's variables and uv's
     config files (user, system, and uv.toml / pyproject [tool.uv] up the tree). ponytail: any index setting counts, even one
     that names pypi.org, so a private one is never missed."""
-    try:
-        words = shlex.split(src)
-    except ValueError:
-        return "the command couldn't be read"
-    if flag := next((w for w in words if w.split("=")[0] in UV_INDEX_FLAGS), None):
-        return f"the command sets {flag.split('=')[0]}"
+    if m := UV_INDEX_WORD.search(src):
+        return f"the command sets {m[0].split('=')[0][:40]}"
     if var := next((v for v in UV_INDEX_ENV + ("UV_CONFIG_FILE",) if os.environ.get(v)), None):
         return f"{var} is set"
     files = [os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "uv", "uv.toml"), "/etc/uv/uv.toml"]
@@ -1286,7 +1285,8 @@ def segment_targets(seg, depth):
         obj = next((o for o in (json_or_none(w) for w in rest[2:]) if isinstance(o, dict)), None)
         if obj is None or isinstance(obj.get("command"), str):  # a url server has no package
             args = obj.get("args") if obj and isinstance(obj.get("args"), list) else []
-            line = shlex.join([obj["command"], *[str(a) for a in args]]) if obj else ""
+            env = [f"{k}=" for k in (obj.get("env") or {}) if isinstance(k, str)] if obj and isinstance(obj.get("env"), dict) else []
+            line = shlex.join([*env, obj["command"], *[str(a) for a in args]]) if obj else ""  # env names kept for the index check
             found.append(("mcp", line) if mcp_source(line) else ("unknown", shlex.join(seg)))
     elif prog in ("claude", "codex") and rest[:2] == ["mcp", "add"]:
         if mcp_source(shlex.join(seg)):
@@ -1299,7 +1299,9 @@ def segment_targets(seg, depth):
         # every package gets the offline feed check; only one named like an MCP server is fetched and scanned
         found += [("mcp" if "mcp" in w.lower() else "feed", w) for w in rest[1:] if not w.startswith("-")]
     elif prog == "uv" and rest[:2] == ["tool", "install"]:
-        found += [("mcp" if "mcp" in w.lower() else "feed", "uvx " + w) for w in rest[2:] if not w.startswith("-")]
+        words = rest[2:]
+        opts = [w for i, w in enumerate(words) if w.startswith("-") or (i and words[i - 1] in UVX_VALUE_FLAGS)]
+        found += [("mcp" if "mcp" in w.lower() else "feed", shlex.join(["uvx", *opts, w])) for w in words if w not in opts]
     elif prog == "uvx" and "mcp" in shlex.join(rest).lower() and mcp_source(shlex.join(seg)):
         found.append(("mcp", shlex.join(seg)))
     return found
@@ -1310,7 +1312,8 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
     clean = lambda t: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(t))
     if not isinstance(data, dict) or data.get("tool_name") != "Bash":
         return None
-    targets = install_targets(str((data.get("tool_input") or {}).get("command", "")))
+    command = str((data.get("tool_input") or {}).get("command", ""))
+    targets = install_targets(command)
     if not targets:
         return None
     results = {}
@@ -1320,6 +1323,8 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
             hit = feed_row(MCP_CHECK, f"{pkg[0]} {pkg[1]}", pkg[1], pkg[0], pkg[1], pkg[2] if re.fullmatch(r"\d[\w.+-]*", pkg[2]) else "", pin="")
             if hit and hit[3] == "AFFECTED":
                 results[i] = [hit]
+        if pkg and pkg[0] == "PyPI" and i not in results and (why := private_index(command, cwd=data.get("cwd") or ".")):
+            results[i] = [(MCP_CHECK, f"PyPI {pkg[1]}", "-", "OK", f"may install from a private index ({why}), so its name wasn't sent to pypi.org")]
         if kind == "feed" and i not in results:
             results[i] = []  # not named like an MCP server: the feed check is all it gets
         elif kind == "unknown" and src == "a wrapped command":  # rare, and a bit suspicious: the user decides
