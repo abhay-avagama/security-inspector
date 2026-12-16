@@ -2282,6 +2282,7 @@ def test_org():
         "acme/gradle": {"build.gradle": b"x", "README.md": b"x"},
         "acme/docs": {"README.md": b"x"},
         "acme/huge": {"go.sum": b"golang.org/x/net v0.1.0 h1:x=\n"},
+        "acme/blind": {"package-lock.json": lock([("blindpkg", "1.0.0", False)]), ".npmrc": b"FAIL"},
     }
     sha = lambda repo, p: hashlib.sha1(files[repo][p]).hexdigest()
     calls = []
@@ -2303,7 +2304,10 @@ def test_org():
             return {"tree": [{"type": "blob", "path": p, "sha": sha(repo, p)} for p in files[repo]], "truncated": repo == "acme/huge"}
         if "/git/blobs/" in path:
             repo, h = path.removeprefix("repos/").split("/git/blobs/")
-            return next(files[repo][p] for p in files[repo] if sha(repo, p) == h)
+            body = next(files[repo][p] for p in files[repo] if sha(repo, p) == h)
+            if body == b"FAIL":
+                raise si.GitHubError("GitHub answered 502 for x")
+            return body
         raise AssertionError(path)
     sent = []
     def osv(url, body=None):
@@ -2318,10 +2322,12 @@ def test_org():
     rows, code = si.org_rows("acme", get, osv)
     assert (set(si.FOUND_LOCKFILES), dict(si.FOUND_MCP)) == saved  # global scan state untouched
     repo = {r[1].removeprefix("github.com/"): r for r in rows if r[0] == si.ORG_ITEM}
-    assert set(repo) == {"acme/web", "acme/api", "acme/copy", "acme/tools", "acme/gradle", "acme/docs", "acme/huge", "acme/empty", "acme/broken"}, repo
+    assert "blindpkg" not in sent  # its .npmrc couldn't be read: every npm name of that repo stays here
+    assert set(repo) == {"acme/web", "acme/api", "acme/copy", "acme/tools", "acme/gradle", "acme/docs", "acme/huge", "acme/empty", "acme/broken", "acme/blind"}, repo
     got = {k: v[2] for k, v in repo.items()}
     assert got == {"acme/web": "Now", "acme/api": "Now", "acme/copy": "Now", "acme/tools": "Later", "acme/gradle": "No pinned versions",
-                   "acme/docs": "Nothing to check", "acme/huge": "In good shape", "acme/empty": "Nothing to check", "acme/broken": "Unknown"}, got
+                   "acme/docs": "Nothing to check", "acme/huge": "In good shape", "acme/empty": "Nothing to check", "acme/broken": "Unknown",
+                   "acme/blind": "In good shape"}, got
     web = [r for r in rows if r[1].startswith("github.com/acme/web")]
     osvr = {r[2]: r for r in web if r[0] == si.OSV_ITEM}
     assert osvr["npm next 16.1.7"][3] == "AFFECTED"  # critical, ships
@@ -2401,6 +2407,15 @@ def test_org():
         assert "gh auth login" in str(e)
     assert si.private_scopes("@corp:registry=https://npm.corp.example/\nregistry=https://registry.npmjs.org/\n") == {"@corp"}
     assert si.private_scopes("registry = https://artifactory.example/npm/\n") == {"*"}
+    assert si.private_scopes('npmScopes:\n  corp:\n    npmRegistryServer: "https://npm.corp.example"\n') == {"@corp"}  # .yarnrc.yml
+    assert si.private_scopes('npmRegistryServer: "https://npm.corp.example"\n') == {"*"}
+    assert si.private_scopes('[install.scopes]\n"@corp" = { token = "x", url = "https://npm.corp.example/" }\n') == {"@corp"}  # bunfig.toml
+    assert si.private_scopes('[install.scopes]\n"@corp" = "https://npm.corp.example/"\n') == {"@corp"}
+    lockp = json.dumps({"lockfileVersion": 3, "packages": {"node_modules/internal-lib": {"version": "1.0.0", "resolved": "https://nexus.corp.example/repository/npm/internal-lib/-/internal-lib-1.0.0.tgz"},
+                        "node_modules/@x/y": {"version": "1.0.0", "resolved": "https://nexus.corp.example/npm/@x/y/-/y-1.0.0.tgz"},
+                        "node_modules/left": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/left/-/left-1.0.0.tgz"}}}).encode()
+    assert si.resolved_private("/a/package-lock.json", lockp) == {"internal-lib", "@x/y"}
+    assert si.resolved_private("/a/yarn.lock", b'internal@^1:\n  version "1.0.0"\n  resolved "https://npm.corp.example/internal/-/internal-1.0.0.tgz#abc"\n') == {"internal"}
 
 
 def test_exposure_link():

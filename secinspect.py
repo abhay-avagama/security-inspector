@@ -2728,16 +2728,40 @@ def org_repos(org, get, include_archived=False):
 
 def org_agent_file(path):
     base, parent = os.path.basename(path), os.path.basename(os.path.dirname(path))
-    return base in MCP["files"] or base == "SKILL.md" or base == ".npmrc" or \
+    return base in MCP["files"] or base == "SKILL.md" or base in REGISTRY_FILES or \
         (parent in AGENT_DIRS and base in ("settings.json", "settings.local.json", "config.toml"))
 
 
-def private_scopes(npmrc):
-    """npm scopes an .npmrc sends to a registry other than npmjs.org ("*" for all of them): their names never go to OSV."""
+REGISTRY_FILES = (".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml")
+PUBLIC_NPM = ("registry.npmjs.org", "registry.yarnpkg.com", "registry.npmjs.com")
+
+
+def private_scopes(text):
+    """npm scopes a registry config (.npmrc, .yarnrc, .yarnrc.yml, bunfig.toml) sends to a registry other than npmjs.org ("*"
+    for all of them): their names never go to OSV. ponytail: line-shaped, so an unusual layout counts as private (any doubt)."""
     out = set()
-    for k, v in re.findall(r"(?m)^\s*((?:@[\w.-]+:)?registry)\s*=\s*(\S+)", npmrc):
-        if v.rstrip("/") + "/" != NPM:
-            out.add(k.split(":")[0] if k.startswith("@") else "*")
+    for scope, url in re.findall(r"""(?m)^(@[\w.-]+:)?(?:registry|npmRegistryServer|"registry")\s*[=:]\s*["']?([^"'\s]+)""", text):  # top level
+        if urllib.parse.urlsplit(url).hostname not in PUBLIC_NPM:
+            out.add(scope.rstrip(":") if scope else "*")
+    for scope, body in re.findall(r"(?m)^  \"?(@?[\w.-]+)\"?:\n((?:    .*\n?)+)", text):  # .yarnrc.yml npmScopes, bunfig [install.scopes]
+        if (m := re.search(r"npmRegistryServer:\s*[\"']?(\S+?)[\"']?\s*$", body, re.M)) and urllib.parse.urlsplit(m[1]).hostname not in PUBLIC_NPM:
+            out.add("@" + scope.lstrip("@"))
+    for scope, url in re.findall(r"""(?m)^\s*"?(@[\w.-]+)"?\s*=\s*(?:\{[^}]*url\s*=\s*)?["']([^"']+)""", text):
+        if urllib.parse.urlsplit(url).hostname not in PUBLIC_NPM:
+            out.add(scope)
+    return out
+
+
+def resolved_private(path, data):
+    """npm names a lockfile resolves from a host other than the public registry: never sent to OSV, whatever the config says."""
+    base, text = os.path.basename(path), data.decode("utf-8", "replace")
+    urls = re.findall(r'"resolved"\s*:\s*"([^"]+)"', text) if base == "package-lock.json" else \
+        re.findall(r'(?m)^\s+resolved:? "?([^"\s#]+)', text) if base == "yarn.lock" else re.findall(r"tarball:\s*'?([^'\s,}]+)", text) if base == "pnpm-lock.yaml" else []
+    out = set()
+    for u in urls:
+        host = urllib.parse.urlsplit(u).hostname
+        if host and host not in PUBLIC_NPM and (m := re.search(r"/((?:@|%40)[^/]+(?:/|%2[fF])[^/]+|[^/@%]+)/-/", u)):
+            out.add(urllib.parse.unquote(m[1]))
     return out
 
 
@@ -2767,15 +2791,15 @@ def org_repo(full, branch, get, cache):
             return t, cache[key]
         data = get(f"repos/{full}/git/blobs/{t['sha']}", raw=True)
         if not ORG_DEP.search(t["path"]):
-            return t, (set(), set(), data)  # agent files are small: kept for the checks below
+            return t, (set(), (set(), set()), data)  # agent files are small: kept for the checks below
         # the signed list's lockfile matches (Vite KEV and the like), on a stand-in path so the parse can be shared
         signed = [r for r in inspect_file("\0/" + t["path"], lambda: data)[0] if r[0] in PACKAGE_NAMES]
-        cache[key] = parsed = (lock_packages(t["path"], data), dev_packages(t["path"], data), signed)
+        cache[key] = parsed = (lock_packages(t["path"], data), (dev_packages(t["path"], data), resolved_private(t["path"], data)), signed)
         return t, parsed  # the bytes are dropped here: only the package sets are kept
 
     saved = (set(FOUND_LOCKFILES), set(FOUND_DIST_INFO), dict(FOUND_MCP))
     FOUND_MCP.clear()
-    scopes, shipped = set(), {}
+    scopes, shipped, private_names = set(), {}, set()
     try:
         with concurrent.futures.ThreadPoolExecutor(4) as ex:  # ponytail: 4 lockfiles parsed at a time bounds memory
             done = list(ex.map(lambda t: _safe_read(read, t), wanted))
@@ -2783,14 +2807,17 @@ def org_repo(full, branch, get, cache):
             where = f"github.com/{full}/{t['path']}"
             if isinstance(parsed, Exception):
                 rec["rows"].append((ORG_ITEM + " file", where, "-", "UNKNOWN", f"couldn't read it: {parsed}"))
+                if os.path.basename(t["path"]) in REGISTRY_FILES:
+                    scopes.add("*")  # a registry setting we couldn't read: hold back every npm name of this repo
                 continue
-            pkgs, dev, data = parsed
+            pkgs, (dev, resolved), data = parsed
+            private_names |= resolved
             if ORG_DEP.search(t["path"]):
                 rec["deps"] += 1
                 for k in pkgs:
                     shipped[k] = shipped.get(k, False) or k not in dev  # shipped if any file of the repo ships it
                 rec["rows"] += [(r[0], where, *r[2:]) for r in data]
-            elif os.path.basename(t["path"]) == ".npmrc":
+            elif os.path.basename(t["path"]) in REGISTRY_FILES:
                 scopes |= private_scopes(data.decode("utf-8", "replace"))
             elif os.path.basename(t["path"]) == "SKILL.md":
                 rec["rows"] += [(SKILLS["name"], where, label, "REVIEW", SKILL_NOTES[label]) for label in sorted(skill_file_findings(t["path"], data))]
@@ -2808,7 +2835,7 @@ def org_repo(full, branch, get, cache):
         for pkg in PACKAGES:
             if pkg.get("ecosystem") == "maven" and k[0] == "Maven" and k[1].split(":")[-1] == pkg["package"] and pkg_bad(pkg, k[2]):
                 rec["rows"].append((pkg["name"], f"github.com/{full}", k[2], pkg.get("status", "AFFECTED"), pkg.get("lock_note", pkg["cleanup"])))
-        private = k[0] == "npm" and ("*" in scopes or any(k[1].startswith(sc + "/") for sc in scopes))
+        private = k[0] == "npm" and ("*" in scopes or k[1] in private_names or any(k[1].startswith(sc + "/") for sc in scopes))
         rec["held"] += private
         if not private:
             rec["pkgs"][k] = ship
