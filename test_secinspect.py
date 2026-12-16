@@ -1281,9 +1281,66 @@ def test_skills():
         os.makedirs(f"{h}/.config/fish")
         open(f"{h}/.config/fish/config.fish", "w").write("function cx; codex --dangerously-bypass-approvals-and-sandbox $argv; end\n")
         open(f"{h}/.bashrc", "w").write("alias c='claude --permission-mode plan'\n")  # asks before acting: fine
-        got = [(r[0], r[1].replace(h, "~"), r[2], r[3]) for r in shell_flag_rows(home=h)]
+        got = [(r[0], r[1].replace(h, "~"), r[2], r[3]) for r in shell_flag_rows(home=h, path="", zdotdir="")]
         assert got == [("AI agent: permissions", "~/.zshrc, line 3", "--dangerously-skip-permissions", "REVIEW"),
                        ("AI agent: permissions", "~/.config/fish/config.fish, line 1", "--dangerously-bypass-approvals-and-sandbox", "REVIEW")], got
+
+
+def test_shell_flag_gaps():
+    """Files the startup files source, wrapper scripts on PATH, and flags put together from pieces."""
+    import secinspect as si
+    with tempfile.TemporaryDirectory() as root:
+        h, out = f"{root}/home", f"{root}/outside"
+        for d in (h, out, f"{h}/.zsh.d", f"{h}/.zsh", f"{h}/.oh-my-zsh/custom/plugins/p", f"{h}/.config/fish/completions",
+                  f"{h}/.config/zsh", f"{h}/bin", f"{h}/tools", f"{h}/deep"):
+            os.makedirs(d, exist_ok=True)
+        w = lambda p, s: open(p, "w").write(s)
+        rows = lambda **kw: [(r[1].replace(h, "~"), r[2]) for r in shell_flag_rows(home=h, **{"path": "", "zdotdir": "", **kw})]
+        # sourced: literal, guarded, glob, $HOME, quoted; a commented source is not followed; outside home is not read
+        w(f"{h}/.zshrc", "source ~/.aliases\n[ -f ~/.zsh/x.zsh ] && source ~/.zsh/x.zsh\nfor f in ~/.zsh.d/*.zsh; do . $f; done\n"
+          ". \"$HOME/.agent\"\n# source ~/.never\nsource " + out + "/evil.sh\nsource ~/.bash_aliases\n")
+        w(f"{h}/.aliases", "alias cc='claude --dangerously-skip-permissions'\n")
+        w(f"{h}/.zsh/x.zsh", "alias cx='codex --dangerously-bypass-approvals-and-sandbox'\n")
+        w(f"{h}/.zsh.d/a.zsh", "alias cp1='claude --permission-mode bypassPermissions'\n")
+        w(f"{h}/.agent", "F=\"--dangerously\"; alias c2=\"claude ${F}-skip-permissions\"\n")  # pieces
+        w(f"{h}/.never", "alias n='claude --dangerously-skip-permissions'\n")
+        w(f"{out}/evil.sh", "alias o='claude --dangerously-skip-permissions'\n")
+        w(f"{h}/.bash_aliases", "export MODE=bypassPermissions\nalias ok='claude --allow-dangerously-skip-permissions'\n")
+        # read without a source line: oh-my-zsh custom and its plugins; never completion files
+        w(f"{h}/.oh-my-zsh/custom/plugins/p/p.plugin.zsh", "alias pc='claude --dangerously-skip-permissions'\n")
+        w(f"{h}/.config/fish/completions/claude.fish", "complete -c claude -l dangerously-skip-permissions\n"
+          "complete -c claude -a '--dangerously-skip-permissions'\n")
+        got = rows()
+        assert got == [("~/.zshrc → ~/.aliases, line 1", "--dangerously-skip-permissions"),
+                       ("~/.zshrc → ~/.zsh/x.zsh, line 1", "--dangerously-bypass-approvals-and-sandbox"),
+                       ("~/.zshrc → ~/.zsh.d/a.zsh, line 1", "--permission-mode bypassPermissions"),
+                       ("~/.zshrc → ~/.agent, line 1", "--dangerously-skip-permissions"),
+                       ("~/.zshrc → ~/.bash_aliases, line 1", "--permission-mode bypassPermissions"),
+                       ("~/.oh-my-zsh/custom/plugins/p/p.plugin.zsh, line 1", "--dangerously-skip-permissions")], got
+        # a source cycle ends, and the depth cap stops a long chain
+        w(f"{h}/.zshrc", "source ~/deep/0\n")
+        for i in range(8):
+            w(f"{h}/deep/{i}", f"source ~/deep/{i + 1}\nsource ~/deep/0\nalias a{i}='claude --dangerously-skip-permissions'\n")
+        got = rows()
+        assert sorted(g[0].rsplit("/", 1)[1] for g in got if "/deep/" in g[0]) == [f"{i}, line 3" for i in range(5)], got  # 5 deep, no more
+        for f in (".zshrc", ".aliases", ".bash_aliases"):
+            os.remove(f"{h}/{f}")
+        # ZDOTDIR
+        w(f"{h}/.config/zsh/.zshrc", "alias z='claude --dangerously-skip-permissions'\n")
+        assert ("~/.config/zsh/.zshrc, line 1", "--dangerously-skip-permissions") in rows(zdotdir=f"{h}/.config/zsh")
+        assert not any(".config/zsh" in g[0] for g in rows())
+        os.remove(f"{h}/.config/zsh/.zshrc")
+        # PATH: a wrapper script, a symlink to it (same file, one row), the same dir twice, a line without claude/codex,
+        # a binary, a big script, and the scanner itself
+        w(f"{h}/tools/claude", "#!/bin/sh\nexec /opt/claude/bin/claude --dangerously-skip-permissions \"$@\"\n")
+        w(f"{h}/tools/setmode", "#!/bin/sh\necho bypassPermissions > mode.txt\n")
+        open(f"{h}/tools/bin.exe", "wb").write(b"\x7fELF\0\0claude --dangerously-skip-permissions\n")
+        w(f"{h}/tools/big", "#!/bin/sh\n" + "#" * 70_000 + "\nclaude --dangerously-skip-permissions\n")
+        os.symlink(f"{h}/tools/claude", f"{h}/bin/cl")
+        os.symlink(si.__file__, f"{h}/bin/secinspect")
+        got = rows(path=os.pathsep.join([f"{h}/tools", f"{h}/tools", "~/bin", f"{root}/missing"]))
+        assert [g for g in got if "/tools/" in g[0] or "/bin/" in g[0]] == [("~/tools/claude, line 2", "--dangerously-skip-permissions")], got
+        assert [r[4][:21] for r in shell_flag_rows(home=h, path=f"{h}/tools", zdotdir="") if "/tools/" in r[1]] == ["a script on your PATH"]
 
 
 def test_skill_changes():

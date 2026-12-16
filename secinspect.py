@@ -1300,25 +1300,92 @@ def check_hooks(home=HOME):
     return rows or [(name, "-", "-", "NOT FOUND", "")]
 
 
-SKIP_FLAGS = ("--dangerously-skip-permissions", "--permission-mode bypassPermissions", "--permission-mode=bypassPermissions",
-              "--dangerously-bypass-approvals-and-sandbox")
+# the flag each pattern stands for; pieces catch a flag put together from variables (F=--dangerously; claude ${F}-skip-permissions).
+# ponytail: text matching; a split inside a piece, base64 or eval of a download is out of reach.
+SKIP_FLAGS = ((re.compile(r"(?<![\w-])--dangerously-skip-permissions\b|(?<![\w-])-skip-permissions\b"), "--dangerously-skip-permissions"),  # not --allow-dangerously-…
+              (re.compile(r"\bbypassPermissions\b"), "--permission-mode bypassPermissions"),
+              (re.compile(r"bypass-approvals-and-sandbox\b"), "--dangerously-bypass-approvals-and-sandbox"))
 RC_FILES = (".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".bash_aliases", ".profile", ".config/fish/config.fish")
+RC_DROPINS = (".oh-my-zsh/custom/*.zsh", ".oh-my-zsh/custom/plugins/*/*.plugin.zsh", ".zshrc.d/*", ".bashrc.d/*",
+              ".config/fish/conf.d/*.fish", ".config/fish/functions/*.fish")  # loaded by the shell itself; never completions
+SOURCE_RE = re.compile(r"""(?:^|;|&&|\bthen|\bdo)\s*(?:source|\.)\s+["']?([^"'\s;|&)]+)""")
+FOR_RE = re.compile(r"""\bfor\s+(\w+)\s+in\s+["']?([^"'\s;]+)["']?\s*;\s*do\s+(?:source|\.)\s+["']?\$\{?(\w+)\}?""")
 
 
-def shell_flag_rows(home=HOME):
-    """An alias or function in a shell startup file that starts Claude Code or Codex without asking: no settings file shows it."""
-    rows = []
-    for rc in RC_FILES:
-        p = os.path.join(home, rc)
+def skip_flag(line):
+    return next((flag for pat, flag in SKIP_FLAGS if pat.search(line)), None)
+
+
+def shell_flag_rows(home=HOME, path=None, zdotdir=None):
+    """Claude Code or Codex started without asking from places no settings file shows: shell startup files, the files they
+    source and the shell's drop-in folders, and wrapper scripts on PATH."""
+    path = os.environ.get("PATH", "") if path is None else path
+    zdotdir = os.environ.get("ZDOTDIR", "") if zdotdir is None else zdotdir
+    rows, seen = [], {os.path.realpath(__file__)}
+    shown = lambda p: "~" + p[len(home):] if p.startswith(home + os.sep) else p
+    note = "a shell alias or function starts the agent without asking: drop the flag, or keep it for a throwaway container"
+    inside = lambda p: os.path.abspath(p).startswith(home.rstrip(os.sep) + os.sep)  # as written: home-manager links stay in
+
+    def expand(target):
+        target = re.sub(r"\$\{?HOME\}?", home, target)
+        target = home + target[1:] if target.startswith("~/") else target
+        if "$" in target or "`" in target:
+            return []  # ponytail: no shell evaluation; other variables are skipped
+        return sorted(glob.glob(target if os.path.isabs(target) else os.path.join(home, target)))
+
+    def read(p, top, depth):
+        real = os.path.realpath(p)
+        if real in seen or not inside(p) or not os.path.isfile(p) or os.stat(p).st_size > 1_000_000:
+            return
+        seen.add(real)
         try:
             lines = open(p, errors="replace").read().splitlines()
         except OSError:
-            continue
+            return
+        where = shown(p) if top is None else f"{shown(top)} → {shown(p)}"
         for n, line in enumerate(lines, 1):
-            flag = next((f for f in SKIP_FLAGS if f in line), None)
-            if flag and not line.lstrip().startswith("#"):
-                rows.append(("AI agent: permissions", f"{p}, line {n}", flag, "REVIEW",
-                             "a shell alias or function starts the agent without asking: drop the flag, or keep it for a throwaway container"))
+            if line.lstrip().startswith("#"):
+                continue
+            if flag := skip_flag(line):
+                rows.append(("AI agent: permissions", f"{where}, line {n}", flag, "REVIEW", note))
+            if depth < 5:
+                loops = {v: g for v, g, used in FOR_RE.findall(line) if v == used}
+                for target in SOURCE_RE.findall(line):
+                    var = re.fullmatch(r"\$\{?(\w+)\}?", target)
+                    for q in expand(loops[var[1]] if var and var[1] in loops else target):
+                        read(q, top or p, depth + 1)
+
+    starts = [os.path.join(zdotdir, f) for f in (".zshenv", ".zprofile", ".zshrc")] if zdotdir else []
+    for p in starts + [os.path.join(home, f) for f in RC_FILES] + [q for g in RC_DROPINS for q in sorted(glob.glob(os.path.join(home, g)))]:
+        read(p, None, 0)
+    if WINDOWS:
+        return rows  # ponytail: .cmd/.ps1 wrappers aren't read
+    dirs = [os.path.expanduser(d) for d in path.split(os.pathsep) if d] + [os.path.join(home, ".local", "bin"), os.path.join(home, "bin")]
+    folders = {}
+    for d in dirs:
+        folders.setdefault(os.path.realpath(d), d)  # one visit per folder, in PATH order, shown as first written
+    for d in folders.values():
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for name in names:
+            p = os.path.join(d, name)
+            real = os.path.realpath(p)
+            try:
+                if real in seen or not os.path.isfile(p) or os.stat(p).st_size > 64_000:
+                    continue
+                with open(p, "rb") as f:
+                    if f.read(2) != b"#!":
+                        continue
+                    seen.add(real)
+                    lines = (b"#!" + f.read()).decode("utf-8", "replace").splitlines()
+            except OSError:
+                continue
+            for n, line in enumerate(lines, 1):  # a line counts only when it starts the agent, not when it merely names a mode
+                if not line.lstrip().startswith("#") and re.search(r"\b(claude|codex)\b", line) and (flag := skip_flag(line)):
+                    rows.append(("AI agent: permissions", f"{shown(p)}, line {n}", flag, "REVIEW",
+                                 "a script on your PATH starts the agent without asking: drop the flag, or keep it for a throwaway container"))
     return rows
 
 
