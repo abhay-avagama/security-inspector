@@ -885,6 +885,8 @@ def print_check(rows, after=()):
     flagged = any(r[3] in ("AFFECTED", "REVIEW") for r in rows)
     if any(r[3] == "AFFECTED" for r in rows):
         print("\nDon't install it.")
+    elif flagged and all(r[2] in (HOLD, HOLD_PINNED) for r in rows if r[3] == "REVIEW"):
+        print(f"\nNothing flagged in the files, but it's less than {HOLD_DAYS} days old: pin the older release named above, or go ahead if you need this one.")
     elif flagged:
         print("\nRead the flagged files before installing: most flags are a script doing something worth a look, not proof of harm.")
     elif any(r[3] == "UNKNOWN" for r in rows):
@@ -961,9 +963,44 @@ def private_registry(package, home=HOME, cwd=".", npm=None):
     return "" if not found or found.rstrip("/") + "/" == NPM else found
 
 
+# Hold new releases: a hijacked release of an npm or PyPI package (or a changed skill) is usually caught and pulled within days, so
+# anything an agent is about to install that came out less than HOLD_DAYS ago is a REVIEW. Unpinned (what npx/uvx fetch on every
+# launch) the hook asks; pinned it only says so, because you chose that release.
+HOLD_DAYS = 7
+HOLD, HOLD_PINNED = f"newer than {HOLD_DAYS} days", f"newer than {HOLD_DAYS} days, pinned"
+
+
+def hold_rows(check, item, name, version, times, pinned, note, now=None):
+    """[] or one REVIEW row. times: {version: ISO date} (npm's "time", PyPI's upload times). note gets "publish date unknown"
+    when the date is missing: the check then lets it go ahead rather than stand in the way."""
+    now = now or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    age = lambda v: (now - _dt(str(times[v]))).total_seconds() / 86400
+    try:
+        days = age(version)
+    except (KeyError, ValueError, TypeError):
+        note.append("publish date unknown")
+        return []
+    if not 0 <= days < HOLD_DAYS:
+        return []
+    older = []
+    for v in times:
+        try:
+            if v not in ("created", "modified") and "-" not in v and age(v) >= HOLD_DAYS:
+                older.append((_dt(str(times[v])), v))
+        except (ValueError, TypeError):
+            pass
+    pin = f"pin {name}@{max(older)[1]} until this one is a week old" if older else "wait until it's a week old"
+    when = f"{int(days)} day(s) ago" if days >= 1 else "today"
+    if pinned:
+        return [(check, item, HOLD_PINNED, "REVIEW", f"you pinned a release from {when}: a hijacked release is usually pulled within days, "
+                 f"so {pin}, unless you need this release for a fix")]
+    return [(check, item, HOLD, "REVIEW", f"the newest release came out {when}, and this would fetch it (again at every launch): "
+             f"a hijacked release is usually pulled within days, so {pin}, or go ahead if you need this release for a fix")]
+
+
 def npm_package_rows(package, version, get, limits):
     """Fetch one npm release and scan its files in memory. (rows, resolved version)."""
-    item = f"npm {package}@{version}"
+    item, pinned = f"npm {package}@{version}", bool(re.fullmatch(r"\d[\w.+-]*", version))
     doc = json.loads(get(NPM + urllib.parse.quote(package, safe="@") + "/" + urllib.parse.quote(version), 5_000_000))
     version, dist = str(doc.get("version", version)), doc.get("dist") or {}
     item, url = f"npm {package}@{version}", str(dist.get("tarball", ""))
@@ -1008,11 +1045,10 @@ def npm_package_rows(package, version, get, limits):
     deps = manifest.get("dependencies") if isinstance(manifest, dict) else None
     note = [f"{count} files scanned", f"the package itself only; {len(deps) if isinstance(deps, dict) else 0} dependencies not checked"]
     try:  # the publish date, from the full document; ponytail: skipped when that's large or slow
-        published = json.loads(get(NPM + urllib.parse.quote(package, safe="@"), 10_000_000)).get("time", {}).get(version, "")
-        days = (datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - _dt(published)).days
-        note += [f"published {days} day(s) ago: a hijacked release is usually caught within days, so waiting a week is safer"] if 0 <= days < 7 else []
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
+        times = json.loads(get(NPM + urllib.parse.quote(package, safe="@"), 10_000_000)).get("time", {})
+    except (OSError, ValueError, AttributeError):
+        times = {}
+    rows += hold_rows(MCP_CHECK, item, package, version, times, pinned, note)
     risky = sorted({r[2] for r in rows} & RISKY)
     if runs and risky:
         return rows + [(MCP_CHECK, item, "runs a script at install", "REVIEW", f"npm runs {'; '.join(runs)} on install, and the package also "
@@ -1050,7 +1086,7 @@ def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 
 # check runs first. A feed hit is denied, an install script next to a risky finding asks you, any other flag is only a message
 # (pattern checks flag real packages too, and a guard that asks every time gets waved through), and anything it can't check
 # or parse goes ahead. ponytail: it reads the command as text, so whatever hides behind $(...), a variable or an alias goes ahead.
-ASK_FOR = {"runs a script at install", "ClawHub's scanner: malicious", "a wrapper it can't read"}
+ASK_FOR = {HOLD, "runs a script at install", "ClawHub's scanner: malicious", "a wrapper it can't read"}
 SHELLS = ("sh", "bash", "zsh", "dash")
 WRAPPERS = ("command", "env", "sudo", "exec", "time", "nohup", "nice")
 LAUNCHERS = ("npx", "bunx", "uvx", "pnpm", "yarn")
