@@ -314,6 +314,11 @@ def named_servers(obj):
             yield from named_servers(v)
 
 
+UVX_VALUE_FLAGS = {"--with", "--with-editable", "--with-requirements", "--python", "-p", "--index", "--index-url", "--default-index",
+                   "--extra-index-url", "-i", "-f", "--find-links", "--constraints", "-c", "--overrides", "--directory", "--project",
+                   "--config-file", "--cache-dir", "--env-file"}
+
+
 def server_package(command, args):
     """(ecosystem, package, version or "") for a server started through npx / bunx / pnpm dlx / uvx; None for a local program.
     ponytail: docker run images aren't parsed (its options take values, so the image isn't findable by position)."""
@@ -324,7 +329,11 @@ def server_package(command, args):
     if base not in ("npx", "bunx", "uvx"):
         return None
     flag = next((f for f in (("--from",) if base == "uvx" else ("-p", "--package")) if f in args[:-1]), None)
-    spec = args[args.index(flag) + 1] if flag else next((a for a in args if not a.startswith("-")), None)
+    if flag:
+        spec = args[args.index(flag) + 1]
+    else:  # uvx's options that take a value (uvx --index-url URL pkg): the value isn't the package
+        skip = UVX_VALUE_FLAGS if base == "uvx" else ()
+        spec = next((a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] not in skip)), None)
     if not spec:
         return None
     if base == "uvx":
@@ -1000,9 +1009,11 @@ def hold_rows(check, item, name, version, times, pinned, note, now=None):
 
 def npm_package_rows(package, version, get, limits):
     """Fetch one npm release and scan its files in memory. (rows, resolved version)."""
-    item, pinned = f"npm {package}@{version}", bool(re.fullmatch(r"\d[\w.+-]*", version))
+    item, asked = f"npm {package}@{version}", version
     doc = json.loads(get(NPM + urllib.parse.quote(package, safe="@") + "/" + urllib.parse.quote(version), 5_000_000))
     version, dist = str(doc.get("version", version)), doc.get("dist") or {}
+    # pinned only when the exact release was named: pkg@1 or a tag fetches whatever is newest, so it's held like an unpinned one
+    pinned = asked == version and bool(re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.]+)?(?:\+[\w.]+)?", version))
     item, url = f"npm {package}@{version}", str(dist.get("tarball", ""))
     u = urllib.parse.urlsplit(url)
     if u.scheme != "https" or u.hostname != "registry.npmjs.org":
@@ -1057,6 +1068,62 @@ def npm_package_rows(package, version, get, limits):
     return rows + [(MCP_CHECK, item, "-", "OK", "; ".join(note))], version
 
 
+PYPI = "https://pypi.org/pypi/"
+UV_INDEX_ENV = ("UV_DEFAULT_INDEX", "UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS")
+UV_INDEX_FLAGS = ("--index", "--index-url", "--default-index", "--extra-index-url", "--find-links", "-i", "-f")
+UV_INDEX_KEY = re.compile(r"(?m)^\s*(?:\[\[(?:tool\.uv\.)?index\]\]|(?:extra-)?index-url\s*=|default-index\s*=|find-links\s*=|index\s*=)")
+
+
+def private_index(src, home=HOME, cwd="."):
+    """Where uvx would install from, if it may not be public PyPI; else "". From the command's own flags, uv's variables and uv's
+    config files (user, system, and uv.toml / pyproject [tool.uv] up the tree). ponytail: any index setting counts, even one
+    that names pypi.org, so a private one is never missed."""
+    try:
+        words = shlex.split(src)
+    except ValueError:
+        return "the command couldn't be read"
+    if flag := next((w for w in words if w.split("=")[0] in UV_INDEX_FLAGS), None):
+        return f"the command sets {flag.split('=')[0]}"
+    if var := next((v for v in UV_INDEX_ENV + ("UV_CONFIG_FILE",) if os.environ.get(v)), None):
+        return f"{var} is set"
+    files = [os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "uv", "uv.toml"), "/etc/uv/uv.toml"]
+    d = os.path.abspath(cwd)
+    while True:
+        files += [os.path.join(d, "uv.toml"), os.path.join(d, "pyproject.toml")]
+        d, last = os.path.dirname(d), d
+        if d == last:
+            break
+    for f in files:
+        try:
+            text = open(f, errors="replace").read(1_000_000)
+        except OSError:
+            continue
+        if UV_INDEX_KEY.search(text) and (not f.endswith("pyproject.toml") or "tool.uv" in text):
+            return f"{f} sets an index"
+    return ""
+
+
+def pypi_rows(src, package, exact, hit, get, home, cwd):
+    """A PyPI server (uvx): the feed, then the release date from pypi.org's JSON for the hold. The code isn't downloaded."""
+    item = f"PyPI {package}"
+    if why := private_index(src, home, cwd):
+        return [hit] if hit else [(MCP_CHECK, item, exact or "-", "OK", f"no advisory in the feed; may install from a private index ({why}), "
+                                   "so its name wasn't sent to pypi.org and the release date wasn't checked")]
+    note = ["no advisory in the feed; the code wasn't downloaded (npm packages only)"]
+    try:
+        doc = json.loads(get(PYPI + urllib.parse.quote(package) + "/json", 10_000_000))
+        version = exact or str(doc["info"]["version"])  # ponytail: the newest release; uvx may pick an older one for your Python
+        times = {v: min(f["upload_time_iso_8601"] for f in fs) for v, fs in doc.get("releases", {}).items()
+                 if isinstance(fs, list) and fs and not all(f.get("yanked") for f in fs)}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return ([hit] if hit else []) + [(MCP_CHECK, item, exact or "-", "OK", note[0] + f"; couldn't reach pypi.org for the release date ({e.__class__.__name__})")]
+    item = f"PyPI {package}@{version}"
+    if version != exact and (hit := feed_row(MCP_CHECK, item, package, "PyPI", package, version, pin="") or hit) and hit[3] == "AFFECTED":
+        return [hit]
+    rows = hold_rows(MCP_CHECK, item, package, version, times, bool(exact), note)
+    return ([hit] if hit else []) + rows + [(MCP_CHECK, item, "-", "OK", "; ".join(note))]
+
+
 def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 150_000_000), npm=shutil.which("npm")):
     """--mcp: rows for one MCP server package. get(url, cap) -> bytes; it's never called for a feed hit or a private registry."""
     get = get or fetch
@@ -1069,7 +1136,7 @@ def mcp_check_rows(src, get=None, home=HOME, cwd=".", limits=(5000, 20_000_000, 
     if hit and hit[3] == "AFFECTED":
         return [hit]
     if eco != "npm":
-        return [hit] if hit else [(MCP_CHECK, f"{eco} {package}", version or "-", "OK", "no advisory in the feed; the code wasn't downloaded (npm packages only)")]
+        return pypi_rows(src, package, exact, hit, get, home, cwd)
     if reg := private_registry(package, home, cwd, npm):
         return [(MCP_CHECK, f"npm {package}", version, "UNKNOWN", f"can't check: it installs from a private registry ({urllib.parse.urlsplit(reg).hostname or reg}), "
                  "and its name isn't sent anywhere else")]
@@ -1306,8 +1373,8 @@ def hook_command(py):
 def hook_snippet(py):
     hook = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": hook_command(py), "timeout": 30}]}]}}
     return ("\nTo check MCP servers and skills before Claude Code installs them, add this to ~/.claude/settings.json (merge it into "
-            "an existing \"hooks\" entry). It sends the name of an npm package being added to registry.npmjs.org, never one from a "
-            "private registry, and a GitHub skill's path to GitHub; nothing else leaves this machine:\n" + json.dumps(hook, indent=2))
+            "an existing \"hooks\" entry). It sends the name of an npm package being added to registry.npmjs.org and of a PyPI one to "
+            "pypi.org, never one from a private registry or index, and a GitHub skill's path to GitHub; nothing else leaves this machine:\n" + json.dumps(hook, indent=2))
 
 def check_hooks(home=HOME):
     """Plugin and settings hooks run a command on their own, on events like SessionStart. Listing them is the check."""

@@ -1894,7 +1894,7 @@ def test_mcp_check():
             calls.append(url)
             if url.endswith(".tgz"):
                 return data
-            if url.endswith("/latest") or url.endswith("/1.0.0"):
+            if url.endswith(("/latest", "/1.0.0", "/srv/1")):
                 return json.dumps({"version": "1.0.0", "dist": {"tarball": f"https://{host}/srv/-/srv-1.0.0.tgz",
                                    "integrity": integrity or "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()}}).encode()
             if times == "boom":
@@ -1940,8 +1940,44 @@ def test_mcp_check():
         assert row[3] == "AFFECTED" and "malicious" in row[4], row
         (row,) = run("uvx ant-mcp-proxy-for-test==0.10.0", boom)
         assert row[3] == "AFFECTED", row
-        (row,) = run("uvx some-clean-mcp", boom)
-        assert row[3] == "OK" and "wasn't downloaded" in row[4], row
+        def pypi(uploads, calls=None):  # pypi.org's JSON: releases -> files with upload times
+            def get(url, cap):
+                (calls if calls is not None else []).append(url)
+                assert url == "https://pypi.org/pypi/some-clean-mcp/json", url
+                return json.dumps({"info": {"version": max(uploads)}, "releases": {v: [{"upload_time_iso_8601": t, "yanked": y}] for v, (t, y) in uploads.items()}}).encode()
+            return get
+        (row,) = run("uvx some-clean-mcp", pypi({"0.9.0": (old, False)}))
+        assert row[1] == "PyPI some-clean-mcp@0.9.0" and row[3] == "OK" and "wasn't downloaded" in row[4], row
+        hold, row = run("uvx some-clean-mcp", pypi({"0.8.0": (old, False), "0.9.0": (old, True), "1.0.0": (new, False)}))
+        assert hold[2] == si.HOLD and "pin some-clean-mcp@0.8.0" in hold[4] and row[3] == "OK", hold  # a yanked release isn't offered
+        hold, _ = run("uvx some-clean-mcp==1.0.0", pypi({"0.8.0": (old, False), "1.0.0": (new, False)}))
+        assert hold[2] == si.HOLD_PINNED, hold
+        assert si.npm_package_rows("srv", "1", npm({"package.json": pkg()}, published=new)[0], (5000, 10**6, 10**7))[0][0][2] == si.HOLD  # a range isn't a pin
+        (row,) = run("uvx some-clean-mcp", lambda u, cap: (_ for _ in ()).throw(OSError("offline")))
+        assert row[3] == "OK" and "couldn't reach pypi.org" in row[4], row
+        # a private index: the name is never sent (the old promise for every uvx, now kept for these)
+        for src in ("uvx --index-url https://pypi.corp.example/simple some-clean-mcp", "uvx --index=https://x.example some-clean-mcp", "uvx -i https://x some-clean-mcp"):
+            (row,) = run(src, boom)
+            assert row[3] == "OK" and "wasn't sent to pypi.org" in row[4], (src, row)
+        os.environ["UV_INDEX_URL"] = "https://pypi.corp.example/simple"
+        try:
+            assert "UV_INDEX_URL is set" in run("uvx some-clean-mcp", boom)[0][4]
+        finally:
+            del os.environ["UV_INDEX_URL"]
+        xdg = os.environ.pop("XDG_CONFIG_HOME", None)
+        try:
+            os.makedirs(f"{home}/.config/uv")
+            open(f"{home}/.config/uv/uv.toml", "w").write('[[index]]\nurl = "https://pypi.corp.example/simple"\n')
+            assert "sets an index" in run("uvx some-clean-mcp", boom)[0][4]
+            os.remove(f"{home}/.config/uv/uv.toml")
+            os.makedirs(f"{home}/py/sub")
+            open(f"{home}/py/pyproject.toml", "w").write('[project]\nname = "x"\n[[tool.uv.index]]\nurl = "https://x.example"\n')
+            assert "sets an index" in si.mcp_check_rows("uvx some-clean-mcp", boom, home=home, cwd=f"{home}/py/sub", npm=None)[0][4]
+            open(f"{home}/py/pyproject.toml", "w").write('[project]\nname = "x"\n[tool.poetry]\nindex = "nope"\n')  # not uv's
+            assert si.mcp_check_rows("uvx some-clean-mcp", pypi({"0.9.0": (old, False)}), home=home, cwd=f"{home}/py/sub", npm=None)[0][3] == "OK"
+        finally:
+            if xdg is not None:
+                os.environ["XDG_CONFIG_HOME"] = xdg
 
         get, _ = npm({"package.json": pkg(), "x.js": b"x" * 2000})
         (row,) = run("srv", get, limits=(5000, 1000, 10**6))
