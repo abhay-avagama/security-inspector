@@ -2133,7 +2133,7 @@ def test_hook():
     assert si.install_targets("uv tool install some-mcp --with evil-dep") == [("mcp", "uvx --with evil-dep some-mcp"), ("feed", "uvx evil-dep")]
     got = si.install_targets("uv tool install some-mcp '--with=a[x]>=1,b==2.0' --with ./c")  # quoted: unquoted, the shell reads > as a redirect
     assert ("feed", "uvx a") in got and ("feed", "uvx b==2.0") in got and ("unknown", "--with ./c") in got, got
-    for cmd in ("UV_INDEX_URL=https://corp.example uv tool install fetch-mcp", "export UV_DEFAULT_INDEX=https://corp.example; uv tool install fetch-mcp"):
+    for cmd in ("UV_INDEX_URL=https://corp.example uv tool install fetch-mcp", "uv_index_url=https://corp.example uv tool install fetch-mcp", "export UV_DEFAULT_INDEX=https://corp.example; uv tool install fetch-mcp"):
         got = si.hook_reply(bash(cmd), mcp=lambda src, cwd: 1 / 0)  # never fetched: the variable reaches uv though the parser drops it
         assert "names another index" in got["systemMessage"] and "the check failed" not in got["systemMessage"], (cmd, got)
     pinned = reply(row("REVIEW", si.HOLD_PINNED, "you pinned a release from 2 day(s) ago"))
@@ -2270,8 +2270,14 @@ def test_exposure_link():
         (r,) = rows(f"node {d}/c/node_modules/.bin/vite --host", f"{d}/c")
         assert r[3] == "AFFECTED" and "rolldown 1.2.10" in r[4], r
         project(f"{d}/e", "8.3.7")
-        (r,) = rows(f"node {d}/e/node_modules/.bin/vite --host", f"{d}/e")
+        here = os.getcwd()
+        os.chdir(f"{d}/b/node_modules/rolldown")  # a fixed rolldown's package.json in the scan's own folder must not count
+        try:
+            (r,) = rows(f"node {d}/e/node_modules/.bin/vite --host", f"{d}/e")
+        finally:
+            os.chdir(here)
         assert r[3] == "REVIEW" and "couldn't read rolldown" in r[4], r
+        assert si.pkg_version("") == ""
         project(f"{d}/f", "6.4.2", pnpm=True)  # pnpm: the link resolves into .pnpm/vite@6.4.2
         (r,) = rows("node node_modules/vite/bin/vite.js --host 0.0.0.0", f"{d}/f")
         assert r[3] == "AFFECTED" and "vite 6.4.2 " in r[4], r

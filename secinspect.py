@@ -1097,7 +1097,7 @@ UV_INDEX_ENV = ("UV_DEFAULT_INDEX", "UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_
 UV_INDEX_KEY = re.compile(r"""(?m)^\s*(?:\[\[?\s*(?:tool\.uv\.)?index\b|["']?(?:[\w-]+\.)*(?:index|index-url|extra-index-url|default-index|find-links)["']?\s*=)""")
 # ponytail: loose on purpose, read over the whole command (env prefixes, `-e KEY=value`, add-json's env, uv tool install's options):
 # any word that could point uv somewhere else counts, so an odd spelling (-ihttps://x, --index=...) fails closed
-UV_INDEX_VAR = re.compile(r"\bUV_(?:DEFAULT_INDEX|INDEX|INDEX_URL|EXTRA_INDEX_URL|FIND_LINKS|CONFIG_FILE|INDEX_\w+)\b")
+UV_INDEX_VAR = re.compile(r"\b(?i:UV_(?:DEFAULT_INDEX|INDEX|INDEX_URL|EXTRA_INDEX_URL|FIND_LINKS|CONFIG_FILE|INDEX_\w+))\b")  # Windows: any case
 UV_INDEX_WORD = re.compile(r"(?<![\w-])(?:-[if]\S*|--(?:extra-)?index\S*|--default-index\S*|--find-links\S*|--config-file\S*|--directory\S*|--project\S*)"
                            r"|" + UV_INDEX_VAR.pattern)
 
@@ -2873,6 +2873,8 @@ def pkg_dir(pkg, start):
 def pkg_version(d):
     """The version in d/package.json. Read like an untrusted file (as root this walks other users' folders): a FIFO or a link
     in its place is refused rather than waited on, and only the first 1 MB is read."""
+    if not d:  # no folder: never fall back to ./package.json of wherever the scan was started
+        return ""
     try:
         fd = os.open(os.path.join(d, "package.json"), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(fd, "rb") as f:

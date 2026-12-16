@@ -60,12 +60,12 @@ version-feed technologies, so they aren't tracked this way — refresh them from
 | **Docker Desktop** CVE-2026-98432 | The version in `Docker.app`'s Info.plist (macOS). A 9.8-rated bug in the TCP code of the kernel inside Docker Desktop's VM, fixed in 4.98.0. |
 | **FrankenPHP** CVE-2026-128014 to 128027 and 17 more fixed in 1.13.5 | `frankenphp version` on PATH, `/usr/local/bin`, `/usr/bin` and `~/.local/bin`. Below 1.13.5 is flagged: the worst bug lets `php_server` run an uploaded non-PHP file as PHP. Docker images under old tags weren't rebuilt when PHP, Go and Alpine were fixed, so pull and rebuild those too. |
 | **End of life** (any CVE, including the next one) | Python, Node.js, PHP, PostgreSQL, GitLab and macOS found above, plus the Linux release in `/etc/os-release` (Ubuntu, Debian, RHEL, AlmaLinux, Rocky). A branch past its end-of-life date is flagged for review even when no CVE applies yet, because it won't get the fix for the next one; a branch ending within 90 days gets a note. Dates come from [endoflife.date](https://endoflife.date), kept in `advisories.json` so they're signed with everything else and nothing is fetched at run time. |
-| **Mac settings** | `fdesetup status` (FileVault), `spctl --status` (Gatekeeper), `csrutil status` (SIP), the application firewall, and the Software Update keys for security responses and system files. Each one that is off is flagged for review with how to turn it on. Also every program listening on a port other machines can reach (`lsof`), leaving out Apple's own. In `--watch`, a new one shows up as NEW. |
+| **Mac settings** | `fdesetup status` (FileVault), `spctl --status` (Gatekeeper), `csrutil status` (SIP), the application firewall, and the Software Update keys for security responses and system files. Each one that is off is flagged for review with how to turn it on. Also every program listening on a port other machines can reach (`lsof`), leaving out Apple's own. When one of them is a dev server running a version with an advisory that only matters while it listens (Vite's CVE-2026-140097), that row becomes AFFECTED: the condition is met now, not just pinned in a lockfile. The copy is found from its command line or its folder, and Vite 8 counts as fixed only with a fixed Rolldown; `vite preview` or a framework that runs Vite underneath is REVIEW. In `--watch`, a new one shows up as NEW, and a dev server that stops shows as STOPPED. |
 | **SSH post-quantum key exchange** | On Mac and Linux, whether the SSH client offers post-quantum key exchange (ML-KEM or sntrup761) first, read from `ssh -G` without connecting. OpenSSH uses the first method in the client's list that the server also has, so if `curve25519` or `ecdh-sha2-nistp256` comes first, a server that could do post-quantum doesn't, and a recorded session could be decrypted later. The fix keeps the other methods as fallbacks: `KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com` at the top of `~/.ssh/config` (naming only what your ssh has). A `Host` block that sets its own `KexAlgorithms` isn't checked. |
 | **Post-quantum TLS in Node and Python** | On Mac and Linux, the TLS library behind every Node and Python found (`process.versions.openssl`, `ssl.OPENSSL_VERSION`), Apple's developer-tools Python included. OpenSSL 3.5 is the first with ML-KEM in its default groups, so anything older, or LibreSSL before 4, connects with classical X25519 even to servers that support post-quantum, and that traffic can be recorded now and decrypted later. Each is REVIEW with how to move. LibreSSL 4+ and BoringSSL are not judged. |
 | **Linux automatic updates** | `unattended-upgrades` on Debian and Ubuntu, `dnf-automatic` on the RHEL family: flagged for review when security updates wait for someone to install them. |
 | **Linux server hardening** | Whether a firewall is on (ufw's own `ENABLED=yes`, or firewalld / nftables running), Docker ports published on `0.0.0.0` past it (Docker writes its own iptables rules), and in `sshd_config` as sshd reads it (first value wins, `Include` files in place, `Match` blocks left out) password login and `PermitRootLogin yes`. Each one is REVIEW with how to change it. |
-| **Listening on a Linux server** | Every program taking connections from other machines (`ss -ltnp`), sshd left out. A database or a Docker-published port on `0.0.0.0` is the usual surprise. Run as root to see which program owns each port; without it, other users' ports show as "a program run by another user". In `--watch`, a new one shows up as NEW. |
+| **Listening on a Linux server** | Every program taking connections from other machines (`ss -ltnp`), sshd left out. A database or a Docker-published port on `0.0.0.0` is the usual surprise. Run as root to see which program owns each port; without it, other users' ports show as "a program run by another user". A Vite dev server with CVE-2026-140097 listening here is AFFECTED, as on a Mac (read from `/proc`). In `--watch`, a new one shows up as NEW. |
 | **Node.js** 9 Dec 2026 release (17 CVEs, 4 high: a remote HTTP/2 crash, TLS renegotiation and IPv6 certificate checks, a PEM key that blocks the event loop) and the Nov 11 release (HTTPS memory leaks of TLS private keys) | Every `node` on PATH, nvm, Volta, fnm and Homebrew. Fixed in 26.15.0 / 24.24.0 / 22.24.0; end-of-life lines are always affected. |
 | **BIND 9** CVE-2026-94300 | `named -v` against ISC's affected ranges. |
 | **GitLab** 9 Dec release (30 CVEs, 2 high: CVE-2026-109113, CVE-2026-137111), 25 Nov release (13 CVEs, medium and low), CVE-2026-132825 (critical, bundled Ruby, 20 Nov), the 16 Nov release (37 CVEs), CVE-2026-105437 (critical, bundled git), CVE-2026-110264 | Self-managed Omnibus version file: below 19.6.3 / 19.5.10 / 19.4.12 is flagged. 19.3 and older only got the Ruby, Git and GPGME backports (19.3.10 down to 18.11.15), not GitLab's own fixes, so they stay flagged. GitLab.com and Dedicated are already patched. |
@@ -103,8 +103,10 @@ if there was no skill to check. Nothing of yours is sent. A URL or name is downl
 default branch unless the URL names one) into a new temporary folder, and the tool prints the `cp -R` line that
 installs that exact copy: running the installer afterwards fetches again, and could fetch something different. It
 also runs no installer code, which `npx` would. Links and submodules are not fetched and are listed for you to look
-at. What to know: it uses GitHub's API without a login, which allows 60 folder listings an hour. A clean result means
-nothing obvious, not safe, so read any scripts a skill ships.
+at. A skill whose folder changed in the last 7 days is held for review, with a link to the folder at the newest commit
+older than that; a URL that names a full commit id counts as pinned. What to know: it uses GitHub's API without a login,
+which allows 60 folder listings an hour, and commit dates are set by whoever commits, so a backdated commit gets past the
+hold. A clean result means nothing obvious, not safe, so read any scripts a skill ships.
 
 ## Check an MCP server before adding it
 
@@ -122,12 +124,19 @@ can't check, so a private package name is never sent to the public registry. Oth
 `registry.npmjs.org`, refuses a tarball hosted anywhere else, checks it against the registry's sha512, and scans it in
 memory, never on disk, with the same checks as a skill: credential reads, downloads piped to a shell, download-and-run,
 hidden code. An install script (`preinstall`, `install`, `postinstall`) is listed as a note, and is REVIEW only when the
-same package also has one of those findings. A release published in the last 7 days is noted too. It exits 1 if anything
-is flagged, 3 if it couldn't check, 0 if not.
+same package also has one of those findings.
 
-What to know: it checks the package itself, not its dependencies (the row says how many there are). A PyPI package gets the
-advisory list only, not a download. Ranges like `^1.2` aren't resolved, so give a version, a tag or nothing (`latest`).
-The package name goes to npmjs.org; nothing else leaves the machine. A clean result means nothing obvious, not safe.
+A release published in the last 7 days is held for review. A hijacked release is usually caught and pulled within days,
+so the row names the newest release older than that to pin instead. Unpinned (`name`, `@latest`, a tag, or a range like
+`@1`), npx fetches the newest release again at every launch, so this is the case the hook asks about; an exact version you
+pinned is only mentioned. A PyPI server (`uvx`) gets the same hold from pypi.org's release dates, but its code isn't
+downloaded. If uv may use a private index (an index option or `UV_*` index variable in the command, uv's own variables,
+`uv.toml`, or `[tool.uv]` in a `pyproject.toml` here or above), its name isn't sent to pypi.org; when the command itself
+names the index, that is flagged so you can check you meant it. If the release date can't be read, it goes ahead and says
+so. It exits 1 if anything is flagged (a hold included), 3 if it couldn't check, 0 if not.
+
+What to know: it checks the package itself, not its dependencies (the row says how many there are). The package name goes
+to npmjs.org or pypi.org; nothing else leaves the machine. A clean result means nothing obvious, not safe.
 
 ## Guard what Claude Code installs (`--hook`)
 
@@ -138,7 +147,7 @@ of something named like an MCP server, it checks the package (with `--mcp`) or t
 | Result | What Claude Code does |
 |---|---|
 | On the advisory list (malicious or vulnerable) | the command is blocked, and you see why |
-| An install script beside a risky finding, a skill ClawHub's scanner calls malicious, or a `sudo` / `env` with options it can't read | Claude Code asks you |
+| An install script beside a risky finding, a skill ClawHub's scanner calls malicious, an unpinned release or skill change less than 7 days old, or a `sudo` / `env` with options it can't read | Claude Code asks you |
 | Anything else flagged | a message with the `--mcp` / `--skill` line to see the files; the command runs |
 | Couldn't check (private registry, offline, 20 seconds up) | a message saying so; the command runs |
 | Nothing found, or not an install | nothing |
@@ -151,8 +160,8 @@ of something named like an MCP server, it checks the package (with `--mcp`) or t
 ```
 
 The advisory list is checked on your machine before anything is fetched. The name of an npm package being added goes
-to npmjs.org (never one from a private registry) and a GitHub skill's path goes to GitHub; nothing else leaves the
-machine. The full scan reports this exact hook line as ours (OK); anything added to it is reviewed like any other hook.
+to npmjs.org and of a PyPI one to pypi.org (never one from a private registry or index), and a GitHub skill's path goes
+to GitHub; nothing else leaves the machine. The full scan reports this exact hook line as ours (OK); anything added to it is reviewed like any other hook.
 
 What to know: it reads the command as text. It is not a sandbox. `eval`, a package name in a variable, an alias or a
 script that runs the install get past it, and so does `npx claude-code-templates --mcp`. It does not see installs you
@@ -512,7 +521,8 @@ On Windows the tool checks your AI agent setup and the files in your home folder
 - Docker layers compressed with zstd, and files deleted in a later layer are still reported
 - GitLab installs on other machines
 - `--hook`: installs hidden behind `eval`, variables, aliases or scripts, `npx claude-code-templates --mcp`, and anything the agent doesn't run through Bash
-- `--mcp`: an MCP server's dependencies, and PyPI packages beyond the advisory list
+- `--mcp`: an MCP server's dependencies, and a PyPI package's code (only its advisories and release date are checked)
+- A dev server's live verdict (Vite) inside Docker (the host sees only docker-proxy), under Deno's `npm:` cache, or run by another user without root: the lockfile row still reports the version
 - On Windows: everything outside the AI agent and file checks (see Windows above). The certificate store check there has only been run on GitHub's Windows machines
 - Server checks: other distros (Fedora, Arch, Alpine, SUSE) and software in Docker containers
 - Rocky Linux builds are assumed to match RHEL's; AlmaLinux sometimes ships an earlier fixed build
