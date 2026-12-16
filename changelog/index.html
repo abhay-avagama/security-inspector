@@ -36,6 +36,10 @@ h2[id]{scroll-margin-top:4.5rem}
 <main>
 <h1>Changelog</h1>
 <p>What the tool checks, and when each check went live. New exploited bugs usually land within a day of disclosure. Follow along with the <a href="/changelog.xml">RSS feed</a>.</p>
+<h2 id="2026-12-19">19 December 2026</h2>
+<ul class="log">
+<li><b>The permission check now follows your shell config further</b>. The check for Claude Code or Codex started without asking used to read only the main shell startup files. A reader on dev.to asked what happens when the alias lives somewhere else, and the honest answer was that it would be missed. Now it also reads the files those startup files source (inside your home folder), oh-my-zsh custom files and plugins, ~/.zshrc.d, ~/.bashrc.d, fish conf.d and functions, and $ZDOTDIR. It looks at wrapper scripts on your PATH that start claude or codex with the flag, and it catches the flag when it is put together from pieces in a variable. Completion files are skipped, since they list the flag without using it, and --allow-dangerously-skip-permissions is not flagged, because it only makes the mode available. A flag split inside a word, base64, or a downloaded string run with eval are still out of reach. <a class="muted" href="https://github.com/abhay-avagama/security-inspector/commit/2104d74">2104d74</a></li>
+</ul>
 <h2 id="2026-12-18">18 December 2026</h2>
 <ul class="log">
 <li><b>No more false Vite 4.x hits from @tailwindcss/vite</b>. A lockfile that pins @tailwindcss/vite (Tailwind&#x27;s Vite plugin) showed a Vite dev server row for the plugin&#x27;s own version, so a project on a fixed Vite 8 could be told it had a vulnerable Vite 4. The lockfile reader now tells a scoped package whose name ends in vite from vite itself, in bun.lock and in both pnpm-lock key styles. Real vulnerable Vite pins are still reported as before. <a class="muted" href="https://github.com/abhay-avagama/security-inspector/commit/154cc18">154cc18</a></li>
