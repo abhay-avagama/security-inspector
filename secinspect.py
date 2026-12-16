@@ -27,6 +27,7 @@ import bz2
 import concurrent.futures
 import datetime
 import getpass
+import functools
 import glob
 import hashlib
 import html
@@ -48,6 +49,7 @@ import textwrap
 import zipfile
 import stat
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -2596,7 +2598,13 @@ def check_osv(fetch=osv_fetch):
             where.setdefault((eco, pname, version), []).append(f"{path} (MCP server {name})")
     if not where:
         return [(OSV_ITEM, "-", "-", "NOT FOUND", "no lockfiles or installed Python packages found")]
-    keys = sorted(where)
+    return osv_rows(where, fetch)[0]
+
+
+def osv_rows(where, fetch, status=None):
+    """(rows, {key: worst severity 0-3 or 9}) for {(ecosystem, name, version): [places]}, one row per place.
+    status(key, place, worst) -> (status, note prefix) overrides the default: critical or high is AFFECTED, the rest REVIEW."""
+    keys, worst_of = sorted(where), {}
     print(f"osv: sending {len(keys)} package names and versions to api.osv.dev, nothing else", file=sys.stderr)
     try:
         found = osv_ids(fetch, [{"package": {"name": n, "ecosystem": e}, "version": v} for e, n, v in keys])
@@ -2605,7 +2613,7 @@ def check_osv(fetch=osv_fetch):
         with concurrent.futures.ThreadPoolExecutor(8) as ex:
             details = dict(zip(ids, ex.map(lambda i: fetch(OSV_VULN.format(i)), ids)))
     except (OSError, ValueError, KeyError, TypeError) as e:
-        return [(OSV_ITEM, "-", "-", "UNKNOWN", f"couldn't check with api.osv.dev: {e}")]
+        return [(OSV_ITEM, "-", "-", "UNKNOWN", f"couldn't check with api.osv.dev: {e}")], worst_of
     norm = lambda s: re.sub(r"[-_.]+", "-", s).lower()  # PyPI: python_jose is python-jose
     rows = []
     for (eco, name, v), vids in sorted(hits.items()):
@@ -2621,8 +2629,259 @@ def check_osv(fetch=osv_fetch):
         sev = {0: "critical", 1: "high", 2: "medium", 3: "low"}.get(worst, "unrated")
         note = (f"{len(vids)} known ({sev}): {', '.join(labels[:3])}{', …' if len(labels) > 3 else ''}; "
                 + (f"fixed in {max(fixes, key=vkey)}" if fixes else "no fixed version listed"))
-        rows += [(OSV_ITEM, p, f"{eco} {name} {v}", "AFFECTED" if worst <= 1 else "REVIEW", note) for p in where[(eco, name, v)]]
-    return rows or [(OSV_ITEM, f"{len(keys)} packages", "-", "OK", "no known vulnerabilities in OSV")]
+        worst_of[(eco, name, v)] = worst
+        for p in where[(eco, name, v)]:
+            st, pre = status((eco, name, v), p, worst) if status else ("AFFECTED" if worst <= 1 else "REVIEW", "")
+            rows.append((OSV_ITEM, p, f"{eco} {name} {v}", st, pre + note))
+    return rows or [(OSV_ITEM, f"{len(keys)} packages", "-", "OK", "no known vulnerabilities in OSV")], worst_of
+
+
+# --- --org: a GitHub org's dependency and agent files, without cloning ------------------------------
+# Runs here with your own GitHub token: each repo's file list, then only the dependency files and agent configs, read in memory.
+# Repo contents go nowhere else; package names and versions go to api.osv.dev (private-registry scopes held back). No account.
+# ponytail: GitHub only, default branches, forks skipped; Gradle and package.json-only repos are named, not resolved.
+ORG_ITEM = "Repository"
+ORG_DEP = re.compile(r"(?:^|/)(?:requirements[^/]*\.txt|Pipfile\.lock|poetry\.lock|uv\.lock|package-lock\.json|pnpm-lock\.yaml|yarn\.lock"
+                     r"|bun\.lock|Cargo\.lock|go\.sum|Gemfile\.lock|pom\.xml)$")
+ORG_HINT = re.compile(r"(?:^|/)(?:package\.json|build\.gradle(?:\.kts)?|pyproject\.toml|setup\.py|requirements[^/]*\.(?:in|txt)|Gemfile|go\.mod|Cargo\.toml)$")
+ORG_SKIP = re.compile(r"(?:^|/)(?:node_modules|vendor|\.pnpm-store|bower_components)/")
+ORG_BUCKETS = ("Now", "Soon", "Later", "In good shape", "No pinned versions", "Nothing to check", "Unknown")
+ORG_STATUS = {"Now": "AFFECTED", "Soon": "REVIEW", "Later": "REVIEW", "In good shape": "OK", "No pinned versions": "UNKNOWN",
+              "Nothing to check": "NOT FOUND", "Unknown": "UNKNOWN"}
+ORG_FILE_CAP, ORG_TREE_CAP = 20_000_000, 60_000_000
+PACKAGE_NAMES = {p["name"] for p in PACKAGES}
+
+
+class GitHubError(OSError):
+    pass
+
+
+def github_token(env=os.environ, run_gh=lambda: subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15)):
+    """GH_TOKEN, GITHUB_TOKEN, or the token gh is logged in with. Never printed."""
+    if env.get("GH_TOKEN") or env.get("GITHUB_TOKEN"):
+        return env.get("GH_TOKEN") or env["GITHUB_TOKEN"]
+    try:
+        p = run_gh()
+    except (OSError, subprocess.TimeoutExpired):
+        p = None
+    if p and not p.returncode and p.stdout.strip():
+        return p.stdout.strip()
+    raise GitHubError("no GitHub token: run `gh auth login` (or set GH_TOKEN to a token that can read the org's repos)")
+
+
+def github(path, token, cap=ORG_FILE_CAP, raw=False, opener=urllib.request.urlopen, sleep=time.sleep):
+    """One api.github.com call. The token goes in an unredirected header: urllib copies ordinary headers to a redirect, even
+    to another host. A rate limit is waited out once when it lifts within a minute; SAML single sign-on gets its own message."""
+    req = urllib.request.Request("https://api.github.com/" + path, headers={
+        "User-Agent": "amiaffected", "X-GitHub-Api-Version": "2022-11-28",
+        "Accept": "application/vnd.github.raw" if raw else "application/vnd.github+json"})
+    req.add_unredirected_header("Authorization", f"Bearer {token}")
+    for attempt in (0, 1):
+        try:
+            with opener(req, timeout=60) as r:
+                data = r.read(cap + 1)
+            if len(data) > cap:
+                raise GitHubError(f"over the {cap // 1_000_000} MB limit")
+            return data if raw else json.loads(data)
+        except urllib.error.HTTPError as e:
+            h = e.headers or {}
+            if e.code in (401, 403) and h.get("X-GitHub-SSO"):
+                raise GitHubError("this org uses SAML single sign-on: authorize your token for it (`gh auth refresh`, or Configure SSO "
+                                  "on the token's settings page)") from None
+            wait = h.get("Retry-After") or (str(max(0, int(h.get("X-RateLimit-Reset", "0")) - int(time.time())))
+                                            if h.get("X-RateLimit-Remaining") == "0" else "")
+            if e.code in (403, 429) and wait.isdigit():
+                if attempt == 0 and int(wait) <= 60:
+                    sleep(int(wait) + 1)
+                    continue
+                raise GitHubError(f"GitHub's rate limit: it lifts in about {int(wait) // 60 + 1} minute(s)") from None
+            if e.code == 401:
+                raise GitHubError("GitHub refused the token (401): run `gh auth login`, or set GH_TOKEN") from None
+            raise GitHubError(f"GitHub answered {e.code} for {path.split('?')[0][:120]}") from None
+    raise GitHubError("GitHub's rate limit")
+
+
+def org_repos(org, get, include_archived=False):
+    """[(full name, default branch, note)] for an org, or for your own account (private repos included). Forks are skipped."""
+    pages, base = [], f"orgs/{urllib.parse.quote(org, safe='')}/repos?type=all&per_page=100"
+    try:
+        get(f"orgs/{urllib.parse.quote(org, safe='')}")
+    except GitHubError as e:
+        if "404" not in str(e):
+            raise
+        me = get("user").get("login", "")
+        if me.lower() != org.lower():
+            raise GitHubError(f"{org}: not an organization your token can see (and not your own account, {me})") from None
+        base = "user/repos?affiliation=owner&per_page=100"
+    for n in range(1, 101):  # ponytail: 10,000 repos at most
+        page = get(f"{base}&page={n}")
+        if not isinstance(page, list) or not page:
+            break
+        pages += page
+    out = []
+    for r in sorted(pages, key=lambda r: str(r.get("full_name", "")).lower()):
+        if not isinstance(r, dict) or r.get("fork") or (r.get("archived") and not include_archived):
+            continue
+        out.append((str(r.get("full_name")), str(r.get("default_branch") or ""), "archived" if r.get("archived") else ""))
+    return out
+
+
+def org_agent_file(path):
+    base, parent = os.path.basename(path), os.path.basename(os.path.dirname(path))
+    return base in MCP["files"] or base == "SKILL.md" or base == ".npmrc" or \
+        (parent in AGENT_DIRS and base in ("settings.json", "settings.local.json", "config.toml"))
+
+
+def private_scopes(npmrc):
+    """npm scopes an .npmrc sends to a registry other than npmjs.org ("*" for all of them): their names never go to OSV."""
+    out = set()
+    for k, v in re.findall(r"(?m)^\s*((?:@[\w.-]+:)?registry)\s*=\s*(\S+)", npmrc):
+        if v.rstrip("/") + "/" != NPM:
+            out.add(k.split(":")[0] if k.startswith("@") else "*")
+    return out
+
+
+def org_repo(full, branch, get, cache):
+    """Everything --org learns from one repo: rows (signed list, agent configs, skills), packages {key: shipped?}, held-back
+    private names, file counts and the reason it couldn't be read. Global scan state is never touched."""
+    rec = {"repo": full, "rows": [], "pkgs": {}, "held": 0, "deps": 0, "hints": 0, "error": "", "partial": False}
+    if not branch:
+        rec["error"] = "empty repository"
+        return rec
+    try:
+        tree = get(f"repos/{full}/git/trees/{urllib.parse.quote(branch, safe='')}?recursive=1", cap=ORG_TREE_CAP)
+    except GitHubError as e:
+        rec["error"] = "empty repository" if "409" in str(e) else f"couldn't list its files: {e}"
+        return rec
+    entries = [t for t in tree.get("tree", []) if isinstance(t, dict) and t.get("type") == "blob" and isinstance(t.get("path"), str)
+               and isinstance(t.get("sha"), str) and not ORG_SKIP.search(t["path"])]
+    rec["partial"] = bool(tree.get("truncated"))
+    rec["hints"] = sum(bool(ORG_HINT.search(t["path"])) for t in entries)
+    wanted = [t for t in entries if ORG_DEP.search(t["path"]) or org_agent_file(t["path"])]
+    folders = {os.path.dirname(t["path"]) for t in wanted if t["path"].endswith("package-lock.json")}
+    wanted = [t for t in wanted if not (t["path"].endswith("yarn.lock") and os.path.dirname(t["path"]) in folders)]  # same deps twice
+
+    def read(t):
+        key = (t["sha"], t["path"])
+        if key in cache:  # forks, copies and templates share lockfiles: fetched and parsed once
+            return t, cache[key]
+        data = get(f"repos/{full}/git/blobs/{t['sha']}", raw=True)
+        if not ORG_DEP.search(t["path"]):
+            return t, (set(), set(), data)  # agent files are small: kept for the checks below
+        # the signed list's lockfile matches (Vite KEV and the like), on a stand-in path so the parse can be shared
+        signed = [r for r in inspect_file("\0/" + t["path"], lambda: data)[0] if r[0] in PACKAGE_NAMES]
+        cache[key] = parsed = (lock_packages(t["path"], data), dev_packages(t["path"], data), signed)
+        return t, parsed  # the bytes are dropped here: only the package sets are kept
+
+    saved = (set(FOUND_LOCKFILES), set(FOUND_DIST_INFO), dict(FOUND_MCP))
+    FOUND_MCP.clear()
+    scopes, shipped = set(), {}
+    try:
+        with concurrent.futures.ThreadPoolExecutor(4) as ex:  # ponytail: 4 lockfiles parsed at a time bounds memory
+            done = list(ex.map(lambda t: _safe_read(read, t), wanted))
+        for t, parsed in done:
+            where = f"github.com/{full}/{t['path']}"
+            if isinstance(parsed, Exception):
+                rec["rows"].append((ORG_ITEM + " file", where, "-", "UNKNOWN", f"couldn't read it: {parsed}"))
+                continue
+            pkgs, dev, data = parsed
+            if ORG_DEP.search(t["path"]):
+                rec["deps"] += 1
+                for k in pkgs:
+                    shipped[k] = shipped.get(k, False) or k not in dev  # shipped if any file of the repo ships it
+                rec["rows"] += [(r[0], where, *r[2:]) for r in data]
+            elif os.path.basename(t["path"]) == ".npmrc":
+                scopes |= private_scopes(data.decode("utf-8", "replace"))
+            elif os.path.basename(t["path"]) == "SKILL.md":
+                rec["rows"] += [(SKILLS["name"], where, label, "REVIEW", SKILL_NOTES[label]) for label in sorted(skill_file_findings(t["path"], data))]
+            else:
+                rec["rows"] += agent_config_rows(where, data)
+        for (path, server), e in sorted(FOUND_MCP.items()):  # pinned versions only: this machine's npx cache can't speak for a repo
+            eco, package, version = server_package(e.get("command"), e.get("args")) or ("", "", "")
+            if package and (row := feed_row(AGENT_FEED["name"], path, f"{server}: {package}", eco, package, version)):
+                rec["rows"].append(row)
+    finally:
+        FOUND_LOCKFILES.clear(), FOUND_LOCKFILES.update(saved[0])
+        FOUND_DIST_INFO.clear(), FOUND_DIST_INFO.update(saved[1])
+        FOUND_MCP.clear(), FOUND_MCP.update(saved[2])
+    for k, ship in shipped.items():  # the signed list for pom.xml pins: Maven entries name the artifact
+        for pkg in PACKAGES:
+            if pkg.get("ecosystem") == "maven" and k[0] == "Maven" and k[1].split(":")[-1] == pkg["package"] and pkg_bad(pkg, k[2]):
+                rec["rows"].append((pkg["name"], f"github.com/{full}", k[2], pkg.get("status", "AFFECTED"), pkg.get("lock_note", pkg["cleanup"])))
+        private = k[0] == "npm" and ("*" in scopes or any(k[1].startswith(sc + "/") for sc in scopes))
+        rec["held"] += private
+        if not private:
+            rec["pkgs"][k] = ship
+    if rec["partial"]:
+        rec["rows"].append((ORG_ITEM + " file", f"github.com/{full}", "partial", "REVIEW", "GitHub cut its file list short (over 100,000 "
+                            "entries), so files past the cut weren't checked"))
+    return rec
+
+
+def _safe_read(read, t):
+    try:
+        return read(t)
+    except (OSError, ValueError) as e:
+        return t, e
+
+
+def org_bucket(rec, worst_of):
+    """Now / Soon / Later / In good shape / No pinned versions / Nothing to check / Unknown, by fixed rules: Now is a signed-list
+    or agent hit, or a critical advisory in shipped code; Soon a high in shipped code, a critical in build-only code, or an agent
+    flag (a repo's agent config travels to everyone who clones it); Later any other advisory (medium, low, unrated)."""
+    if rec["error"] and rec["error"] != "empty repository":
+        return "Unknown"
+    osv = [(worst_of.get(k, 9), ship) for k, ship in rec["pkgs"].items() if k in worst_of]
+    other = [r for r in rec["rows"] if r[0] not in (ORG_ITEM + " file",)]
+    if any(r[3] == "AFFECTED" for r in other) or any(w == 0 and ship for w, ship in osv):
+        return "Now"
+    if any(w == 1 and ship or w == 0 for w, ship in osv) or any(r[3] == "REVIEW" and r[0].startswith("AI agent") for r in other):
+        return "Soon"
+    if osv or any(r[3] == "REVIEW" for r in other):
+        return "Later"
+    if rec["pkgs"] or rec["held"]:
+        return "In good shape"
+    return "No pinned versions" if rec["deps"] or rec["hints"] else "Nothing to check"
+
+
+def org_rows(org, get, osv_fetch_=None, include_archived=False):
+    """--org: (rows, exit code). One Repository row per repo, then its findings."""
+    repos = org_repos(org, get, include_archived)
+    print(f"org: {len(repos)} repositories in {org} (forks{'' if include_archived else ' and archived ones'} skipped)", file=sys.stderr)
+    cache, recs = {}, []
+    for full, branch, note in repos:
+        recs.append(org_repo(full, branch, get, cache))
+        print(f"  {full}: {recs[-1]['deps']} dependency file(s){' — ' + recs[-1]['error'] if recs[-1]['error'] else ''}", file=sys.stderr)
+    where = {}
+    for rec in recs:
+        for k in rec["pkgs"]:
+            where.setdefault(k, []).append(f"github.com/{rec['repo']}")
+    held = sum(r["held"] for r in recs)
+    if held:
+        print(f"org: {held} package versions from private registries (per each repo's .npmrc) were not sent to OSV", file=sys.stderr)
+    ship = {(f"github.com/{r['repo']}", k): s for r in recs for k, s in r["pkgs"].items()}
+    status = lambda k, place, worst: ("AFFECTED", "") if worst <= 1 and ship[(place, k)] else \
+        ("REVIEW", "" if ship[(place, k)] else "build and test only; ")
+    osv, worst_of = osv_rows(where, osv_fetch_ or osv_fetch, status) if where else ([], {})
+    rows, code = [], 0
+    for rec in recs:
+        place = f"github.com/{rec['repo']}"
+        mine = sorted({r for r in rec["rows"] + [r for r in osv if r[1] == place]}, key=lambda r: (STATUSES.index(r[3]), r[0], r[2]))
+        bucket = org_bucket(rec, worst_of)
+        crit = sum(worst_of.get(k) == 0 and s for k, s in rec["pkgs"].items())
+        high = sum(worst_of.get(k) == 1 and s for k, s in rec["pkgs"].items())
+        agent = sum(r[0].startswith("AI agent") for r in rec["rows"])
+        note = rec["error"] or (f"{rec['deps']} dependency file(s), {len(rec['pkgs'])} package versions ({sum(rec['pkgs'].values())} ship); "
+                                f"{crit} critical and {high} high in shipped code; {agent} agent finding(s)"
+                                + (f"; {rec['held']} private package versions not sent to OSV" if rec["held"] else ""))
+        rows += [(ORG_ITEM, place, bucket, ORG_STATUS[bucket], note)] + mine
+    if any(r[0] == OSV_ITEM and r[3] == "UNKNOWN" for r in osv):
+        rows += [r for r in osv if r[3] == "UNKNOWN"]
+    if any(r[3] == "AFFECTED" for r in rows):
+        code = 1
+    elif any(r[3] == "UNKNOWN" for r in rows if r[0] in (ORG_ITEM, ORG_ITEM + " file", OSV_ITEM)) or any(r["partial"] for r in recs):
+        code = 3
+    return rows, code
 
 
 def scan_image_tar(label, stream):
@@ -3335,13 +3594,38 @@ def share_line(rows):
     return "Nothing affected here. To check a colleague's laptop or a server, send them: "
 
 
-def html_report(rows, path):
+def org_main(args):
+    """--org: the table (control characters stripped: paths come from other people's repos), then --json / --html if asked."""
+    try:
+        get = functools.partial(github, token=github_token())
+        rows, code = org_rows(args.org, get, include_archived=args.include_archived)
+    except GitHubError as e:
+        print(f"org: {e}", file=sys.stderr)
+        return 3
+    clean = [tuple(re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(c)) for c in r) for r in rows]
+    widths = [min(60, max(len(r[i]) for r in clean)) for i in range(4)]
+    for r in clean:
+        print(("\n" if r[0] == ORG_ITEM else "") + "  ".join(c.ljust(w) for c, w in zip(r, widths)), r[4])
+    counts = {b: sum(r[0] == ORG_ITEM and r[2] == b for r in rows) for b in ORG_BUCKETS}
+    print("\n" + ", ".join(f"{b}: {n}" for b, n in counts.items() if n), file=sys.stderr)
+    if args.json:
+        json.dump({"release": release_line(), "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                   "org": args.org, "repos": counts, "findings": [dict(zip(("item", "where", "found", "status", "note"), r)) for r in rows]},
+                  open(args.json, "w"), indent=1)
+        print(f"JSON written to {os.path.abspath(args.json)}", file=sys.stderr)
+    if args.html:
+        html_report(rows, args.html, subject=f"GitHub: {args.org}")
+        print(f"Report written to {os.path.abspath(args.html)}", file=sys.stderr)
+    return code
+
+
+def html_report(rows, path, subject=None):
     e = html.escape
     cls = lambda s: s.replace(" ", "")
     counts = "".join(f'<div class="stat {cls(s)}"><b>{sum(r[3] == s for r in rows)}</b>{s.lower()}</div>' for s in STATUSES)
 
     # Fix plan: one card per distinct job, affected first
-    plan = fix_plan(rows)
+    plan = [] if subject else fix_plan(rows)  # an org's fixes happen in its repos, not with this machine's commands
     if plan:
         cards = "".join(
             f'<div class="fix {cls(status)}"><div class="fixhead"><span class="pill {cls(status)}">{e(status)}</span>'
@@ -3352,7 +3636,7 @@ def html_report(rows, path):
             for status, title, command, count, examples in plan)
         fixhtml = f'<h2>Fix plan</h2><p class="sub">{len(plan)} distinct actions, most urgent first.</p>{cards}'
     else:
-        fixhtml = '<h2>Fix plan</h2><p class="sub">Nothing affected. No action needed.</p>'
+        fixhtml = "" if subject else '<h2>Fix plan</h2><p class="sub">Nothing affected. No action needed.</p>'
 
     # Issue tree: item → status → rows
     tree = ""
@@ -3399,11 +3683,11 @@ summary{{cursor:pointer;padding:8px 0;display:flex;gap:8px;align-items:center;fl
 .share{{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:13px ui-monospace,monospace;overflow-x:auto}}
 .fix details summary{{color:var(--muted);font-size:12px}} .fix ul{{margin:6px 0 0;padding-left:18px}}
 </style></head><body><main><h1>Am I affected?</h1>
-<p class="sub">{e(platform.node())} · {e(platform.platform())} · {when}<br>{e(release_line())}</p><div class="stats">{counts}</div>
+<p class="sub">{e(subject) if subject else e(platform.node()) + " · " + e(platform.platform())} · {when}<br>{e(release_line())}</p><div class="stats">{counts}</div>
 {fixhtml}
 <h2>Issues by component</h2>{tree}
 <h2>Advisories checked</h2><ul class="sources">{sources}</ul>
-<h2>Pass it on</h2><p class="sub">{e(share_line(rows))}</p><pre class="share">{e(RUN_CMD)}</pre></main></body></html>""")
+{"" if subject else f'<h2>Pass it on</h2><p class="sub">{e(share_line(rows))}</p><pre class="share">{e(RUN_CMD)}</pre>'}</main></body></html>""")
 
 
 FEED_URL = "https://cve.now/feed?tech={}&format=json"
@@ -4157,6 +4441,9 @@ def main(argv):
                                                "covered by this copy; exit code 1, 0 or 3")
     ap.add_argument("--skill", metavar="SOURCE", help="scan one skill before installing it: a folder, a GitHub URL, or a "
                     "claude-code-templates name such as creative-design/frontend-design; exit 1 if anything is flagged")
+    ap.add_argument("--org", metavar="ORG", help="scan a GitHub organization's repos (or your own account) without cloning: dependency "
+                    "files and agent configs on each default branch, read with your GitHub token (gh auth login); package names go to OSV")
+    ap.add_argument("--include-archived", action="store_true", help="with --org: also scan archived repos")
     ap.add_argument("--mcp", metavar="SOURCE", help="check one MCP server before adding it: an npm package (name, name@1.2.3) or "
                     "the launch command you were given (npx -y pkg, claude mcp add x -- npx pkg). Reads the signed feed first, then "
                     "downloads the package from npmjs.org and scans it in memory, never from a private registry; exit 1 if anything is flagged")
@@ -4192,6 +4479,8 @@ def main(argv):
         return print_check(*skill_rows(args.skill))
     if args.mcp:
         return print_check(mcp_check_rows(args.mcp, cwd=os.getcwd()))
+    if args.org:
+        return org_main(args)
     if args.install:
         return install_agent(agent_dir(), AuditLog(log_path))
     if args.update:
