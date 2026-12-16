@@ -46,6 +46,7 @@ import tarfile
 import tempfile
 import textwrap
 import zipfile
+import stat
 import time
 import urllib.parse
 import urllib.request
@@ -1096,8 +1097,9 @@ UV_INDEX_ENV = ("UV_DEFAULT_INDEX", "UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_
 UV_INDEX_KEY = re.compile(r"""(?m)^\s*(?:\[\[?\s*(?:tool\.uv\.)?index\b|["']?(?:[\w-]+\.)*(?:index|index-url|extra-index-url|default-index|find-links)["']?\s*=)""")
 # ponytail: loose on purpose, read over the whole command (env prefixes, `-e KEY=value`, add-json's env, uv tool install's options):
 # any word that could point uv somewhere else counts, so an odd spelling (-ihttps://x, --index=...) fails closed
+UV_INDEX_VAR = re.compile(r"\bUV_(?:DEFAULT_INDEX|INDEX|INDEX_URL|EXTRA_INDEX_URL|FIND_LINKS|CONFIG_FILE|INDEX_\w+)\b")
 UV_INDEX_WORD = re.compile(r"(?<![\w-])(?:-[if]\S*|--(?:extra-)?index\S*|--default-index\S*|--find-links\S*|--config-file\S*|--directory\S*|--project\S*)"
-                           r"|\bUV_(?:DEFAULT_INDEX|INDEX|INDEX_URL|EXTRA_INDEX_URL|FIND_LINKS|CONFIG_FILE|INDEX_\w+)\b")
+                           r"|" + UV_INDEX_VAR.pattern)
 
 
 def private_index(src, home=HOME, cwd="."):
@@ -1308,7 +1310,11 @@ def segment_targets(seg, depth):
         at = {i for i, w in enumerate(words) if w.startswith("-") or (i and words[i - 1] in UVX_VALUE_FLAGS)}  # by position, not value
         opts = [words[i] for i in sorted(at)]
         found += [("mcp" if "mcp" in w.lower() else "feed", shlex.join(["uvx", *opts, w])) for i, w in enumerate(words) if i not in at]
-        found += [("feed", "uvx " + w) for i, w in enumerate(words) if i and words[i - 1] in ("--with", "--with-editable") and not w.startswith("-")]
+        withs = [w for i, w in enumerate(words) if i and words[i - 1] in ("--with", "--with-editable")]
+        withs += [w.split("=", 1)[1] for w in words if w.startswith(("--with=", "--with-editable="))]
+        for spec in (x.strip() for w in withs for x in w.split(",") if x.strip()):  # uv takes a comma list and requirement specs
+            m = re.fullmatch(r"([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*(?:==\s*(\d[\w.!+]*)|[<>=!~;].*)?", spec)
+            found.append(("feed", f"uvx {m[1]}" + (f"=={m[2]}" if m[2] else "")) if m else ("unknown", f"--with {spec}"))
     elif prog == "uvx" and "mcp" in shlex.join(rest).lower() and mcp_source(shlex.join(seg)):
         found.append(("mcp", shlex.join(seg)))
     return found
@@ -1319,7 +1325,8 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
     clean = lambda t: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(t))
     if not isinstance(data, dict) or data.get("tool_name") != "Bash":
         return None
-    targets = install_targets(str((data.get("tool_input") or {}).get("command", "")))
+    command = str((data.get("tool_input") or {}).get("command", ""))
+    targets = install_targets(command)
     if not targets:
         return None
     results = {}
@@ -1329,6 +1336,11 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
             hit = feed_row(MCP_CHECK, f"{pkg[0]} {pkg[1]}", pkg[1], pkg[0], pkg[1], pkg[2] if re.fullmatch(r"\d[\w.+-]*", pkg[2]) else "", pin="")
             if hit and hit[3] == "AFFECTED":
                 results[i] = [hit]
+        # an index variable anywhere in the command (VAR=x uv tool install, export, env) reaches uv, and the parser drops
+        # assignments: never send the name then, and say so; a flag elsewhere doesn't count (that's per target, in pypi_rows)
+        if pkg and pkg[0] == "PyPI" and i not in results and (m := UV_INDEX_VAR.search(command)):
+            results[i] = [(MCP_CHECK, f"PyPI {pkg[1]}", INDEX_FLAG, "REVIEW", f"the command sets {m[0]}, so it may install from a private "
+                           "index: its name wasn't sent to pypi.org and the release date wasn't checked; check you meant that index")]
         if kind == "feed" and i not in results:
             results[i] = []  # not named like an MCP server: the feed check is all it gets
         elif kind == "unknown" and src == "a wrapped command":  # rare, and a bit suspicious: the user decides
@@ -2828,7 +2840,10 @@ def listen_rows(ports, path_of, skip, info=None):
         seen = {}
     for pid, addrs, path in shown:
         addr = ", ".join(sorted(addrs))
-        row, note = server_row(pid, path, addr, *seen.get(pid, ("", "")))
+        try:
+            row, note = server_row(pid, path, addr, *seen.get(pid, ("", "")))
+        except Exception:  # one odd process folder mustn't cost the other rows
+            row, note = None, ""
         rows.append(row or (LISTENING, path, addr, "REVIEW", "takes connections from other machines on your network; check you meant that" + note))
     return rows
 
@@ -2856,8 +2871,14 @@ def pkg_dir(pkg, start):
 
 
 def pkg_version(d):
+    """The version in d/package.json. Read like an untrusted file (as root this walks other users' folders): a FIFO or a link
+    in its place is refused rather than waited on, and only the first 1 MB is read."""
     try:
-        v = json.load(open(os.path.join(d, "package.json"))).get("version")
+        fd = os.open(os.path.join(d, "package.json"), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return ""
+            v = json.loads(f.read(1_000_000)).get("version")
     except (OSError, ValueError, AttributeError):
         return ""
     return v if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+[\w.+-]*", v) else ""

@@ -1354,6 +1354,7 @@
       "name": "Vite dev server",
       "package": "vite",
       "ecosystem": "npm",
+      "server": {"bins": ["vite"], "not": ["preview", "build", "optimize"], "with": {"package": "rolldown", "from": "8.", "bad_ranges": [["0.0.0", "1.1.6"], ["1.2.0", "1.2.16"]]}},
       "about": "CVE-2026-140097 (CISA KEV, 11 Dec 2026): a Vite dev server that listens on the network (--host or server.host) lets anyone who can reach it read files on the machine and run code in the dev server. Fixed in 6.4.6, 7.3.8, 8.1.7, 8.2.5 and 8.3.7 (8.x also needs Rolldown 1.2.17 or 1.1.7); 4.x and 5.x get no fix",
       "source": "https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7",
       "cves": [

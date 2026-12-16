@@ -2131,6 +2131,11 @@ def test_hook():
     assert si.hook_reply(bash("rm -f /tmp/x && claude mcp add a -- uvx fetch-mcp"), mcp=lambda src, cwd: si.mcp_check_rows(src, pypi, cwd=cwd, npm=None)) is None and seen
     assert si.install_targets("uv tool install --index-url https://corp.example fetch-mcp") == [("mcp", "uvx --index-url https://corp.example fetch-mcp")]
     assert si.install_targets("uv tool install some-mcp --with evil-dep") == [("mcp", "uvx --with evil-dep some-mcp"), ("feed", "uvx evil-dep")]
+    got = si.install_targets("uv tool install some-mcp '--with=a[x]>=1,b==2.0' --with ./c")  # quoted: unquoted, the shell reads > as a redirect
+    assert ("feed", "uvx a") in got and ("feed", "uvx b==2.0") in got and ("unknown", "--with ./c") in got, got
+    for cmd in ("UV_INDEX_URL=https://corp.example uv tool install fetch-mcp", "export UV_DEFAULT_INDEX=https://corp.example; uv tool install fetch-mcp"):
+        got = si.hook_reply(bash(cmd), mcp=lambda src, cwd: 1 / 0)  # never fetched: the variable reaches uv though the parser drops it
+        assert "names another index" in got["systemMessage"] and "the check failed" not in got["systemMessage"], (cmd, got)
     pinned = reply(row("REVIEW", si.HOLD_PINNED, "you pinned a release from 2 day(s) ago"))
     assert "hookSpecificOutput" not in pinned and "1 thing(s) worth a look" in pinned["systemMessage"], pinned
     flag = reply(row("REVIEW", "reads credentials"))
@@ -2224,6 +2229,73 @@ def test_skill_flags():
         assert [(r[2], r[3]) for r in got] == [("ClawHub's scanner: malicious", "REVIEW")] and "e/evil-copy 1.0.0" in got[0][4], got
 
 
+def test_exposure_link():
+    import secinspect as si
+    ports = {"7": {"*:5173"}}
+    path = {"7": "/opt/homebrew/bin/node"}.get
+    def project(root, vite, rolldown=None, pnpm=False):
+        nm = f"{root}/node_modules"
+        real = f"{nm}/.pnpm/vite@{vite}/node_modules/vite" if pnpm else f"{nm}/vite"
+        os.makedirs(f"{real}/bin")
+        open(f"{real}/package.json", "w").write(json.dumps({"name": "vite", "version": vite}))
+        open(f"{real}/bin/vite.js", "w").write("")
+        if pnpm:
+            os.symlink(real, f"{nm}/vite")
+        os.makedirs(f"{nm}/.bin", exist_ok=True)
+        os.symlink("../vite/bin/vite.js", f"{nm}/.bin/vite")
+        if rolldown:
+            home = os.path.dirname(real) if pnpm else nm
+            os.makedirs(f"{home}/rolldown")
+            open(f"{home}/rolldown/package.json", "w").write(json.dumps({"version": rolldown}))
+    rows = lambda cmd, cwd, p=path: si.listen_rows(ports, p, lambda x: False, lambda pids: {"7": (cmd, cwd)})
+    with tempfile.TemporaryDirectory() as d:
+        d = os.path.realpath(d)
+        project(f"{d}/a", "8.3.5", "1.2.17")
+        (r,) = rows(f"node {d}/a/node_modules/.bin/vite --host", f"{d}/a")
+        assert r[0] == "Vite dev server" + si.SERVING and r[1] == f"{d}/a" and r[3] == "AFFECTED" and "is met now" in r[4] and "*:5173" in r[4], r
+        (r,) = rows("node node_modules/.bin/vite --host", f"{d}/a")  # relative to the folder it runs in
+        assert r[3] == "AFFECTED", r
+        (r,) = rows(f"node {d}/a/node_modules/.bin/vite preview --host", f"{d}/a")  # preview isn't what the advisory names
+        assert r[3] == "REVIEW" and "preview" in r[4], r
+        (r,) = rows(f"node {d}/a/node_modules/astro/astro.js dev --host", f"{d}/a")  # a framework running Vite underneath
+        assert r[3] == "REVIEW" and "doesn't say it's the dev server" in r[4], r
+        (r,) = rows("python3 -m http.server", f"{d}/a", {"7": "/usr/bin/python3"}.get)  # not a JavaScript runtime: the plain row
+        assert r[0] == si.LISTENING, r
+        (r,) = rows("node server.js", "")  # folder unreadable (another user's process): the plain row
+        assert r[0] == si.LISTENING and "fixed" not in r[4], r
+        project(f"{d}/b", "8.3.7", "1.2.17")
+        (r,) = rows(f"node {d}/b/node_modules/.bin/vite --host", f"{d}/b")
+        assert r[0] == si.LISTENING and "vite 8.3.7 with rolldown 1.2.17: fixed for CVE-2026-140097" in r[4], r
+        project(f"{d}/c", "8.3.7", "1.2.10")  # vite fixed, but 8.x also needs a fixed Rolldown
+        (r,) = rows(f"node {d}/c/node_modules/.bin/vite --host", f"{d}/c")
+        assert r[3] == "AFFECTED" and "rolldown 1.2.10" in r[4], r
+        project(f"{d}/e", "8.3.7")
+        (r,) = rows(f"node {d}/e/node_modules/.bin/vite --host", f"{d}/e")
+        assert r[3] == "REVIEW" and "couldn't read rolldown" in r[4], r
+        project(f"{d}/f", "6.4.2", pnpm=True)  # pnpm: the link resolves into .pnpm/vite@6.4.2
+        (r,) = rows("node node_modules/vite/bin/vite.js --host 0.0.0.0", f"{d}/f")
+        assert r[3] == "AFFECTED" and "vite 6.4.2 " in r[4], r
+        os.makedirs(f"{d}/f/packages/web")  # a monorepo package folder: Node's lookup walks up to the hoisted copy
+        (r,) = rows("node ../../node_modules/.bin/vite --host", f"{d}/f/packages/web")
+        assert r[3] == "AFFECTED", r
+        (r,) = si.listen_rows(ports, path, lambda x: False, lambda pids: 1 / 0)  # a broken lookup leaves the plain row
+        assert r[0] == si.LISTENING, r
+        assert si.listen_rows({"7": {"*:5173"}}, path, lambda x: False) == [(si.LISTENING, "/opt/homebrew/bin/node", "*:5173", "REVIEW",
+                                                                            "takes connections from other machines on your network; check you meant that")]
+        os.makedirs(f"{d}/proc/7")  # Linux: /proc/<pid>/cmdline (NUL-separated) and the cwd link
+        open(f"{d}/proc/7/cmdline", "wb").write(b"node\0/x/node_modules/.bin/vite\0--host\0")
+        os.symlink(f"{d}/a", f"{d}/proc/7/cwd")
+        assert si.linux_proc_info(["7", "8"], f"{d}/proc") == {"7": ("node /x/node_modules/.bin/vite --host", f"{d}/a"), "8": ("", "")}
+    calls = []
+    def read(*c):
+        calls.append(c)
+        return {"ps": "  7 node /p/node_modules/.bin/vite --host\n 9 bun run dev\n", "lsof": "p7\nfcwd\nn/p\np9\nfcwd\nn/q\n"}[c[0]]
+    assert si.mac_proc_info(["7", "9"], read) == {"7": ("node /p/node_modules/.bin/vite --host", "/p"), "9": ("bun run dev", "/q")}
+    assert len(calls) == 2 and "-ww" in calls[0] and "7,9" in calls[1], calls  # one ps and one lsof for every listener
+    msg = si.watch_message([], ["Vite dev server" + si.SERVING + " | /p | AFFECTED", "Node.js | /usr/bin/node | AFFECTED"], False, [])
+    assert "STOPPED  Vite dev server" in msg and "FIXED  Node.js" in msg, msg
+
+
 if __name__ == "__main__":
     test_fix()
     test_agent_update()
@@ -2272,4 +2344,5 @@ if __name__ == "__main__":
     test_scan_files()
     test_docker_image()
     test_docker_oversized_member_skipped()
+    test_exposure_link()
     print("ok")
