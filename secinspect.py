@@ -880,7 +880,9 @@ def skill_rows(src, get=gh_json, raw=None):
         return [(name, d, "-", "UNKNOWN", "no SKILL.md here: not a skill, or the name is wrong")], []
     rows = check_skills(home=os.path.join(d, ".no-home"), extra=dirs, every_folder=True)
     rows += [(name, s, "left out", "REVIEW", "a link or submodule isn't fetched; look at it before installing") for s in skipped]
-    after = ["This is the copy that was scanned, so install it rather than fetching again:"] + \
+    held, unknown = skill_hold(*where, get) if where else ([], [])
+    rows += held
+    after = unknown + ["This is the copy that was scanned, so install it rather than fetching again:"] + \
         [f"  cp -R {shlex.quote(x)} ~/.claude/skills/" for x in dirs] if where and not any(r[3] == "AFFECTED" for r in rows) else []
     return rows, after
 
@@ -979,7 +981,8 @@ HOLD_DAYS = 7
 HOLD, HOLD_PINNED = f"newer than {HOLD_DAYS} days", f"newer than {HOLD_DAYS} days, pinned"
 
 
-def hold_rows(check, item, name, version, times, pinned, note, now=None):
+def hold_rows(check, item, name, version, times, pinned, note, now=None, pin=None, fresh="the newest release came out {when}, and this "
+              "would fetch it (again at every launch)"):
     """[] or one REVIEW row. times: {version: ISO date} (npm's "time", PyPI's upload times). note gets "publish date unknown"
     when the date is missing: the check then lets it go ahead rather than stand in the way."""
     now = now or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
@@ -998,13 +1001,32 @@ def hold_rows(check, item, name, version, times, pinned, note, now=None):
                 older.append((_dt(str(times[v])), v))
         except (ValueError, TypeError):
             pass
-    pin = f"pin {name}@{max(older)[1]} until this one is a week old" if older else "wait until it's a week old"
+    pin = ((pin or (lambda v: f"pin {name}@{v}"))(max(older)[1]) + " until this one is a week old") if older else "wait until it's a week old"
     when = f"{int(days)} day(s) ago" if days >= 1 else "today"
     if pinned:
         return [(check, item, HOLD_PINNED, "REVIEW", f"you pinned a release from {when}: a hijacked release is usually pulled within days, "
                  f"so {pin}, unless you need this release for a fix")]
-    return [(check, item, HOLD, "REVIEW", f"the newest release came out {when}, and this would fetch it (again at every launch): "
-             f"a hijacked release is usually pulled within days, so {pin}, or go ahead if you need this release for a fix")]
+    return [(check, item, HOLD, "REVIEW", fresh.format(when=when) + f": a hijacked release is usually pulled within days, so {pin}, "
+             "or go ahead if you need this release for a fix")]
+
+
+def skill_hold(owner, repo, ref, path, get=gh_json):
+    """(rows, lines) for a GitHub skill: held when its folder last changed less than HOLD_DAYS ago, from the last 30 commits that
+    touch it. A ref that is a full commit id is a pin. ponytail: git commit dates are set by whoever commits, so a backdated commit
+    gets past this; GitHub's push time is repo-wide (claude-code-templates pushes daily), so it can't stand in."""
+    q = f"?path={urllib.parse.quote(path)}&per_page=30" + (f"&sha={urllib.parse.quote(ref)}" if ref else "")
+    try:
+        times = {c["sha"]: c["commit"]["committer"]["date"] for c in get(f"https://api.github.com/repos/{owner}/{repo}/commits{q}")}
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        times = {}
+    if not times:
+        return [], ["The skill's last change date couldn't be read, so it wasn't held for being new."]
+    newest = max(times, key=lambda c: _dt(times[c]))  # with sha=<ref> the list starts at the ref, so this is what the ref holds
+    pinned = bool(ref and re.fullmatch(r"[0-9a-f]{40}", ref))
+    rows = hold_rows(SKILLS["name"], f"github.com/{owner}/{repo}/{path}", path, newest, times, pinned, [],
+                     pin=lambda sha: f"install it from commit {sha[:12]} (https://github.com/{owner}/{repo}/tree/{sha}/{path})",
+                     fresh="this skill last changed {when}")
+    return rows, []
 
 
 def npm_package_rows(package, version, get, limits):
