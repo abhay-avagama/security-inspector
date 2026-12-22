@@ -22,7 +22,7 @@ Or from a clone: `python3 secinspect.py`. Exit code is `1` if anything is affect
 - **`--fix` (opt-in, installed signed copy only):** Asks for terminal approval (`yes`) before every change, uses only the machine's own apt/dnf/Homebrew sources, and writes a hash-chained local audit log (`--verify-log`).
 
 ## Programmatic and automation interfaces
-- **`--json FILE`:** Structured JSON output containing release metadata, findings, and full AI agent inventory (MCP servers, skills, hooks, permissions).
+- **`--json FILE` (Schema v2):** Durable versioned JSON output (`schema_version: 2`, `tool`, `summary`, `agents`) where every finding carries a stable deterministic `id` (survives path/line shifts), `rule_id`, `rule_version`, `advisories` (CVE/GHSA/MAL/USN/RHSA), `exploited`, `applicability`, `remediation_status`, `is_new`, and `evidence` (`source`, `location`, `observed`, `detail`, `assessed_at`), while remaining backward compatible with v1 keys.
 - **`--hook`:** Claude Code `PreToolUse` hook (JSON stdin/stdout protocol) guarding `Bash` (`claude mcp add`, `codex mcp add`, `npx skills add`, `claude-code-templates --skill`, `npm i -g`, `uvx`) and `Write|Edit|MultiEdit` on `.mcp.json`, `.claude.json`, settings, hooks, and `SKILL.md` files (blocks known malicious packages/payloads; asks before direct edits or unpinned releases/skills under 7 days old).
 - **`--cve ID`:** Single-advisory query (CVE, GHSA, or MAL ID) returning `AFFECTED` (exit 1), `NOT AFFECTED` (exit 0), or `NOT COVERED` / `CAN'T SAY` (exit 3).
 - **GitHub Action (`abhay-avagama/security-inspector@v1`):** Offline `--files-only` repository check with `fail-on: affected | new | review | never` and PR diffing via `--new-since BASE_JSON`.
