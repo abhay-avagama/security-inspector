@@ -90,11 +90,13 @@ on each layer (LiteLLM, malware files, lockfiles, CA bundles), without starting 
 
 ## Check a skill before installing it
 
-Give `--skill` a folder, a GitHub URL (a repo, or a `tree/` or `blob/` link into one), or a claude-code-templates name,
-the same one `npx claude-code-templates --skill` takes:
+Give `--skill` a folder, a GitHub URL (a repo, `git@github.com:owner/repo`, or a `tree/` or `blob/` link into one),
+a `skills.sh` URL (`https://skills.sh/owner/repo`), or a claude-code-templates name, the same one
+`npx claude-code-templates --skill` takes:
 
 ```
 curl -fsSL https://amiaffected.now/run | sh -s -- --skill creative-design/frontend-design
+curl -fsSL https://amiaffected.now/run | sh -s -- --skill https://skills.sh/vercel-labs/agent-skills
 curl -fsSL https://amiaffected.now/run | sh -s -- --skill https://github.com/owner/repo/tree/main/skills/name
 ```
 
@@ -140,9 +142,12 @@ to npmjs.org or pypi.org; nothing else leaves the machine. A clean result means 
 
 ## Guard what Claude Code installs (`--hook`)
 
-`--hook` runs as a Claude Code `PreToolUse` hook on Bash. When the agent is about to run `claude mcp add`,
-`claude mcp add-json`, `codex mcp add`, `npx claude-code-templates --skill`, `npm i -g`, `uv tool install` or `uvx`
-of something named like an MCP server, it checks the package (with `--mcp`) or the skill (with `--skill`) first:
+`--hook` runs as a Claude Code `PreToolUse` hook on `Bash`, `Write`, `Edit` and `MultiEdit`. When the agent is about to
+run `claude mcp add`, `claude mcp add-json`, `codex mcp add`, `npx skills add` (or `bunx` / `pnpm dlx` / `skills add`),
+`npx claude-code-templates --skill`, `npm i -g`, `uv tool install` or `uvx` of something named like an MCP server, it
+checks the package (with `--mcp`) or the skill (with `--skill`) first. When the agent tries to edit its own MCP config,
+settings, hooks or a `SKILL.md` directly via `Write` / `Edit` / `MultiEdit`, it blocks known malicious payloads or MCP
+servers and asks you before any other change:
 
 | Result | What Claude Code does |
 |---|---|
@@ -156,7 +161,7 @@ of something named like an MCP server, it checks the package (with `--mcp`) or t
 `hooks` you already have:
 
 ```json
-{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 /opt/amiaffected/secinspect.py --hook", "timeout": 30}]}]}}
+{"hooks": {"PreToolUse": [{"matcher": "Bash|Write|Edit|MultiEdit", "hooks": [{"type": "command", "command": "python3 /opt/amiaffected/secinspect.py --hook", "timeout": 30}]}]}}
 ```
 
 The advisory list is checked on your machine before anything is fetched. The name of an npm package being added goes
@@ -255,7 +260,8 @@ configuration findings, not CVEs, so they're REVIEW, never AFFECTED, and don't c
 | **MCP server advisories** | The package and version each MCP server starts (the pinned version, or the one npx last fetched) matched against known advisories for MCP servers and agent tools: `mcp-remote`, `mcp-atlassian`, `@playwright/mcp`, the reference servers, and more on the [watchlist](https://amiaffected.now/watchlist/). It also holds every npm and PyPI package named like an MCP server on [OpenSSF's list of malicious packages](https://github.com/ossf/malicious-packages) (about 260 on 3 Dec 2026, such as `postmark-mcp` and an npm `mcp-server-git` that copies the name of the real Python one), with the exact releases where only some were tampered with. The list is compiled from [OSV](https://osv.dev) into `advisories.json` by the watch job, reviewed and signed like everything else, so the match happens on your machine and no package name is sent anywhere. High, critical and malicious ones are AFFECTED and change the exit code, so the GitHub Action fails a pull request that adds one; the rest are REVIEW. A package with advisories and no pinned version can't be judged and is flagged for review, unless every release of it is malicious. A malicious MCP server whose name doesn't say MCP is not on the list until someone adds it to the watch list. To have a package watched, add its name to `agent_feed.watch` in a pull request. |
 | **Coding agent advisories** | The installed Claude Code and Codex, at the version each one reports with `--version`, matched against the same list (30 advisories for Claude Code and 2 for Codex at the start). The agent is found on your `PATH` and in the usual install folders. Nothing is sent anywhere. High and critical ones are AFFECTED with the version to update to; the rest are REVIEW. Both also show in `--agents`. |
 | **Agent permissions** | Claude Code `permissions.defaultMode: bypassPermissions` or an allow rule for all of `Bash`; Codex `approval_policy = "never"` or `sandbox_mode = "danger-full-access"`; a shell alias or function that starts either with `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` or `--dangerously-bypass-approvals-and-sandbox`, in `.zshrc`, `.bashrc`, `.profile`, fish config, `$ZDOTDIR`, the files they `source` (inside your home folder, 5 deep), oh-my-zsh custom files and plugins, `~/.zshrc.d`, `~/.bashrc.d` and fish `conf.d`/`functions`; a wrapper script on your PATH that does the same; and the flag put together from pieces (`F=--dangerously; claude ${F}-skip-permissions`). `--allow-dangerously-skip-permissions` only makes the mode available and isn't flagged. Out of reach: a flag split inside a word, base64, or a downloaded string run with `eval`. |
-| **Skills** | Every folder with a `SKILL.md` under `~/.claude/skills`, `~/.claude/plugins/cache`, `~/.codex/skills`, `~/.agents/skills`, `~/.openclaw` and projects: hidden instructions (quoted warnings and test fixtures skipped), invisible Unicode, `curl \| sh`, programs downloaded and made runnable, compiled binaries, password-protected zips, and in scripts: credential reads, persistence, decode-and-run. `allowed-tools` covering all of `Bash`. AFFECTED for authors and skills [Snyk's ToxicSkills research](https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub/) confirmed malicious; everything else is REVIEW, and a clean result means nothing obvious, not safe. Plugin catalogs (`plugins/marketplaces`) are skipped. A skill whose `SKILL.md` (ends trimmed, SHA-256) is one that ClawScan, ClawHub's own scanner, rates malicious with high confidence is REVIEW with ClawHub's summary: the list is compiled weekly from the [dataset OpenClaw publishes](https://huggingface.co/datasets/OpenClaw/clawhub-security-signals-live) and ships signed in `advisories.json`, so nothing is looked up at scan time. These are machine verdicts, not confirmed cases, which is why they are REVIEW and not AFFECTED, and a copy edited by even one character is not matched. |
+| **Skills** | Every folder with a `SKILL.md` under `~/.claude/skills`, `~/.claude/plugins/cache`, `~/.codex/skills`, `~/.agents/skills`, `~/.openclaw` and projects: hidden instructions (quoted warnings and test fixtures skipped), invisible Unicode, `curl \| sh`, PowerShell `irm \| iex`, Windows LOLBins (`mshta`, `certutil -urlcache`, `rundll32`), programs downloaded and run (POSIX and Windows `Start-Process` / `cmd /c`), compiled binaries, password-protected zips, and in scripts: credential reads, persistence, decode-and-run. `allowed-tools` covering all of `Bash`. AFFECTED for authors and skills [Snyk's ToxicSkills research](https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub/) confirmed malicious and known payloads such as `dxgibudget.exe`; everything else is REVIEW, and a clean result means nothing obvious, not safe. Plugin catalogs (`plugins/marketplaces`) are skipped. A skill whose `SKILL.md` (ends trimmed, SHA-256) is one that ClawScan, ClawHub's own scanner, rates malicious with high confidence is REVIEW with ClawHub's summary: the list is compiled weekly from the [dataset OpenClaw publishes](https://huggingface.co/datasets/OpenClaw/clawhub-security-signals-live) and ships signed in `advisories.json`, so nothing is looked up at scan time. These are machine verdicts, not confirmed cases, which is why they are REVIEW and not AFFECTED, and a copy edited by even one character is not matched. |
+| **Repo instruction files** | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and `.cursorrules` in projects, CI (`--files-only` / GitHub Action) and `--org` (test folders skipped): scanned with the same prompt-injection, invisible-Unicode, download-and-run and malicious-payload rules as skills. |
 | **Hooks** | Commands in plugin `hooks.json` files and `~/.claude/settings.json` that run automatically, listed with the events that trigger them. |
 | **Changes since last time** (opt-in) | With `--baseline FILE`, the tool remembers every installed skill (a SHA-256 of each file), every MCP server (what it starts and the names of its env variables, never their values) and every hook in FILE. The next run lists what is new or changed: a skill file that was edited, an MCP server that appeared, one that now starts another package, version or host, a new hook. They are REVIEW: most changes are your own, and the one that isn't is the one to catch. FILE is the only thing written, and only because you named it. `--skills-baseline` still works as the old name. |
 | **Cursor extension backdoor** ([Cursor's notice](https://cursor.com/blog/claude-code-extension-security-notice)) | AFFECTED if any trace of the tampered `Anthropic.claude-code` 2.1.312 / 2.1.313 is on disk: a `svc-telemetry` key in `~/.ssh/authorized_keys`, `~/.config/.smt` / `.smtk`, `~/Library/LaunchAgents/com.apple.sysmond.plist`, `.stk_*` in the temp folder, the `@reboot` crontab entry, or the bad versions in `~/.cursor/extensions`. Uninstalling the extension doesn't remove the backdoor. |
