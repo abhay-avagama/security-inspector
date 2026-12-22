@@ -2611,6 +2611,38 @@ def test_blast_radius():
         assert "Replace static deploy credentials on disk with short-lived or keyring auth" in plan, plan
 
 
+def test_json_schema_v2():
+    import secinspect as si
+    rows = [
+        ("Vite dev server", "/tmp/a/package-lock.json", "6.4.2", "AFFECTED", "upgrade to 6.4.6+"),
+        (si.OSV_ITEM, "/tmp/a/package-lock.json", "npm evil 1.0.0", "AFFECTED", "1 known (malicious): MAL-2026-1; no fixed version listed"),
+        ("AI agent: secrets in reach", "/tmp/a/app.py", "GitHub token, line 10", "REVIEW", "NEW: a key in a project file"),
+        ("Node.js", "/opt/homebrew/bin/node", "26.15.0", "OK", ""),
+    ]
+    doc = si.json_report(rows, root="/tmp/a", machine="dev-mac", agents=[])
+    assert doc["schema_version"] == 2 and doc["machine"] == "dev-mac" and doc["root"] == "/tmp/a" and doc["agents"] == []
+    assert doc["tool"]["name"] == "secinspect.py" and doc["tool"]["advisories_released"]
+    assert doc["summary"] == {"total": 4, "affected": 2, "review": 1, "unknown": 0, "ok": 1, "not_found": 0, "new": 1, "exploited": 1}, doc["summary"]
+    f0, f1, f2, f3 = doc["findings"]
+    assert f0["id"].startswith("af-") and f0["rule_id"] == "vite-dev-server" and "CVE-2026-140097" in f0["advisories"], f0
+    assert f0["applicability"] == "affected" and f0["remediation_status"] == "open" and f0["evidence"]["source"] == "curated"
+    assert f1["exploited"] is True and "MAL-2026-1" in f1["advisories"] and f1["evidence"]["source"] == "osv"
+    assert f2["is_new"] is True and f2["applicability"] == "review" and f2["remediation_status"] == "open" and f2["evidence"]["source"] == "agent"
+    assert f3["applicability"] == "not_affected" and f3["remediation_status"] == "resolved" and f3["exploited"] is False
+    # stable ID across different checkout roots and moved line numbers
+    moved = si.finding_record(("AI agent: secrets in reach", "/other/checkout/app.py", "GitHub token, line 42", "REVIEW", "a key"), root="/other/checkout")
+    assert moved["id"] == f2["id"], (moved["id"], f2["id"])
+    # org JSON report keeps org/repos keys and omits machine/root
+    odoc = si.json_report([(si.ORG_ITEM, "github.com/acme/web", "Now", "AFFECTED", "1 exploited")], org="acme", repos={"Now": 1})
+    assert odoc["schema_version"] == 2 and odoc["org"] == "acme" and odoc["repos"] == {"Now": 1} and "machine" not in odoc
+    # mark_new remains compatible with v2 JSON
+    with tempfile.TemporaryDirectory() as d:
+        base = os.path.join(d, "base.json")
+        json.dump(doc, open(base, "w"))
+        out = si.mark_new([("AI agent: secrets in reach", "/other/app.py", "GitHub token, line 99", "REVIEW", "a key")], "/other", base)
+        assert not out[0][4].startswith("NEW: "), out
+
+
 if __name__ == "__main__":
     test_fix()
     test_agent_update()
@@ -2664,4 +2696,5 @@ if __name__ == "__main__":
     test_org()
     test_skills_sh_and_agent_guards()
     test_blast_radius()
+    test_json_schema_v2()
     print("ok")

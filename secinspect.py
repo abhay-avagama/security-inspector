@@ -3795,6 +3795,94 @@ def share_line(rows):
     return "Nothing affected here. To check a colleague's laptop or a server, send them: "
 
 
+JSON_SCHEMA_VERSION = 2
+ADVISORY_ID_RE = re.compile(r"\b(?:CVE-\d{4}-\d{4,7}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|MAL-\d{4}-\d+|USN-\d+-\d+|RHSA-\d{4}:\d+|DSA-\d+-\d+|ALSA-\d{4}:\d+|ELSA-\d{4}-\d+)\b")
+APPLICABILITY_MAP = {"AFFECTED": "affected", "REVIEW": "review", "OK": "not_affected", "UNKNOWN": "unknown", "NOT FOUND": "not_found"}
+REMEDIATION_MAP = {"AFFECTED": "open", "REVIEW": "open", "OK": "resolved", "UNKNOWN": "unknown", "NOT FOUND": "not_applicable"}
+
+
+def _advisory_cves_by_name():
+    out = {}
+    for sec in ("versions", "distro", "packages"):
+        for a in ADVISORIES.get(sec, []):
+            if a.get("name") and a.get("cves"):
+                out[a["name"]] = list(a["cves"])
+    return out
+
+
+def finding_record(row, root="", assessed_at="", rule_version="", cve_map=None):
+    """Durable, versioned JSON record for one finding row while keeping legacy top-level keys (item, where, found, status, note)."""
+    item, where, found, status, note = row
+    rel_where = where.replace(root, "") if root else where
+    norm_found = re.sub(r"line \d+", "line", str(found))
+    fid = "af-" + hashlib.sha256(f"{item}\0{rel_where}\0{norm_found}".encode()).hexdigest()[:12]
+    rule_id = re.sub(r"[^a-z0-9]+", "-", item.lower()).strip("-") or "check"
+    ids = set(ADVISORY_ID_RE.findall(f"{found} {note}"))
+    if cve_map and status in ("AFFECTED", "REVIEW"):
+        base_item = item.removesuffix(SERVING) if item.endswith(SERVING) else item
+        ids.update(cve_map.get(base_item, ()))
+    exploited = bool(status in ("AFFECTED", "REVIEW") and (
+        any(i.startswith("MAL-") for i in ids)
+        or re.search(r"(?i)\b(CISA KEV|exploited|known malicious|serving the network now|malicious)\b", f"{found} {note}")))
+    source = ("osv" if item == OSV_ITEM else "org" if item in (ORG_ITEM, ORG_ITEM + " file") else
+              "agent" if item.startswith("AI agent") or item == MCP["name"] else
+              "distro" if "(apt)" in item or "(dnf)" in item else "curated")
+    return {
+        "id": fid,
+        "rule_id": rule_id,
+        "rule_version": rule_version,
+        "item": item,
+        "where": where,
+        "found": found,
+        "status": status,
+        "applicability": APPLICABILITY_MAP.get(status, "unknown"),
+        "remediation_status": REMEDIATION_MAP.get(status, "unknown"),
+        "exploited": exploited,
+        "is_new": str(note).startswith("NEW: "),
+        "advisories": sorted(ids),
+        "note": note,
+        "evidence": {"source": source, "location": where, "observed": found, "detail": note, "assessed_at": assessed_at},
+    }
+
+
+def json_report(rows, root="", machine=None, agents=None, org=None, repos=None):
+    """Schema v2 JSON payload for --json (local scan, --files-only, and --org). Backward compatible with v1 consumers."""
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rel = release_of(os.path.join(HERE, "advisories.json"))
+    rel_line = release_line()
+    rule_ver = rel.get("released", "unstamped")
+    cve_map = _advisory_cves_by_name()
+    records = [finding_record(r, root=root, assessed_at=now, rule_version=rule_ver, cve_map=cve_map) for r in rows]
+    summary = {
+        "total": len(records),
+        "affected": sum(r["status"] == "AFFECTED" for r in records),
+        "review": sum(r["status"] == "REVIEW" for r in records),
+        "unknown": sum(r["status"] == "UNKNOWN" for r in records),
+        "ok": sum(r["status"] == "OK" for r in records),
+        "not_found": sum(r["status"] == "NOT FOUND" for r in records),
+        "new": sum(r["is_new"] for r in records),
+        "exploited": sum(r["exploited"] for r in records),
+    }
+    doc = {
+        "schema_version": JSON_SCHEMA_VERSION,
+        "release": rel_line,
+        "generated": now,
+        "tool": {"name": "secinspect.py", "script_sha256": rel.get("script_sha256", ""),
+                 "advisories_released": rule_ver, "signed": "signed by release key" in rel_line},
+        "summary": summary,
+    }
+    if org is not None:
+        doc["org"] = org
+        doc["repos"] = repos or {}
+    else:
+        doc["machine"] = machine if machine is not None else platform.node()
+        doc["root"] = root
+    doc["findings"] = records
+    if agents is not None:
+        doc["agents"] = agents
+    return doc
+
+
 def org_main(args):
     """--org: the table (control characters stripped: paths come from other people's repos), then --json / --html if asked."""
     try:
@@ -3811,9 +3899,7 @@ def org_main(args):
     counts = {b: sum(r[0] == ORG_ITEM and r[2] == b for r in rows) for b in ORG_BUCKETS}
     print("\n" + ", ".join(f"{b}: {n}" for b, n in counts.items() if n), file=sys.stderr)
     if args.json:
-        json.dump({"release": release_line(), "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                   "org": args.org, "repos": counts, "findings": [dict(zip(("item", "where", "found", "status", "note"), r)) for r in rows]},
-                  open(args.json, "w"), indent=1)
+        json.dump(json_report(rows, org=args.org, repos=counts), open(args.json, "w"), indent=1)
         print(f"JSON written to {os.path.abspath(args.json)}", file=sys.stderr)
     if args.html:
         html_report(rows, args.html, subject=f"GitHub: {args.org}")
@@ -4775,9 +4861,7 @@ def main(argv):
     if args.agents:
         print("\n" + "\n".join(inventory_table(inventory)))
     if args.json:
-        json.dump({"release": release_line(), "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                   "machine": platform.node(), "root": root, "findings": [dict(zip(("item", "where", "found", "status", "note"), r)) for r in rows],
-                   "agents": inventory}, open(args.json, "w"), indent=1)
+        json.dump(json_report(rows, root=root, machine=platform.node(), agents=inventory), open(args.json, "w"), indent=1)
         print(f"JSON written to {os.path.abspath(args.json)}", file=sys.stderr)
     print("\n" + release_line(), file=sys.stderr)  # stderr, so the table on stdout stays clean for scripts
     if not args.files_only and not WINDOWS:  # not in CI or cron; the one-liner is a shell command, so not on Windows either
