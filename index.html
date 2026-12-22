@@ -37,8 +37,8 @@ h2[id]{scroll-margin-top:4.5rem}
 <h1>Am I affected?</h1>
 <p>One Python file that checks your machine for the Chrome bugs being exploited right now, the old browsers Puppeteer and Playwright leave behind, and the October 2026 PHP, Node.js, BIND, LiteLLM, GitLab and eMudhra issues, and tells you what to do about each one.</p>
 <div class="oss">
-<p class="badges"><a class="badge" href="https://github.com/abhay-avagama/security-inspector"><span>source</span><span>GitHub</span></a><a class="badge" href="https://github.com/abhay-avagama/security-inspector/blob/main/LICENSE"><span>licence</span><span>MIT</span></a><a class="badge" href="https://github.com/abhay-avagama/security-inspector#install-it-with-signed-updates"><span>releases</span><span>signed</span></a><span class="badge"><span>python</span><span>3.8+</span></span><span class="badge"><span>dependencies</span><span>none</span></span></p>
-<p><strong>Open source, so read it before you run it.</strong> Every line of the scanner, its advisory data and its tests is on <a href="https://github.com/abhay-avagama/security-inspector">GitHub</a>. Nothing about your machine is sent anywhere. Runs on macOS and Linux; on <a href="#windows">Windows</a> it checks your AI agent setup.</p>
+<p class="badges"><a class="badge" href="https://github.com/abhay-avagama/security-inspector"><span>source</span><span>GitHub</span></a><span class="badge"><span>price</span><span>$0 · free</span></span><a class="badge" href="https://github.com/abhay-avagama/security-inspector/blob/main/LICENSE"><span>licence</span><span>MIT</span></a><a class="badge" href="https://github.com/abhay-avagama/security-inspector#install-it-with-signed-updates"><span>releases</span><span>signed</span></a><span class="badge"><span>python</span><span>3.8+</span></span><span class="badge"><span>dependencies</span><span>none</span></span></p>
+<p><strong>Free, MIT open source — read it before you run it.</strong> Every line of the scanner, its advisory data and its tests is on <a href="https://github.com/abhay-avagama/security-inspector">GitHub</a>. A default scan sends nothing about your machine anywhere (opt-in modes are listed in the <a href="#egress">data-egress table</a>). Runs on macOS and Linux; on <a href="#windows">Windows</a> it checks your AI agent setup.</p>
 </div>
 
 <div class="run"><pre id="cmd">curl -fsSL https://amiaffected.now/run | sh</pre><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(()=>{this.textContent='Copied'})">Copy</button></div>
@@ -146,6 +146,20 @@ python secinspect.py --agents</pre>
 <tr><td>WordPress plugins</td><td>ACF Extended PRO, s2Member, Ultra Addons for Contact Form 7 and BuddyPress XProfile Image Field (unauthenticated code execution or file deletion, Nov 2026)</td></tr>
 <tr><td>Control Web Panel</td><td>CVE-2026-77876 and CVE-2026-73696: flags CWP so you can confirm it's on 1.29+</td></tr>
 </table>
+
+<h2 id="egress">Data egress by mode &amp; automation interfaces</h2>
+<p>Am I affected? is free ($0, MIT licence, no account). Each mode has an explicit network boundary:</p>
+<table>
+<tr><th>Mode</th><th>What leaves the machine</th><th>Downloads</th></tr>
+<tr><td>Default scan (<code>secinspect.py</code>)</td><td>Nothing</td><td>Read-only GET of public feeds (cve.now, distro vendor notices, CISA KEV)</td></tr>
+<tr><td><code>--no-update-check</code> / <code>--files-only</code> / GitHub Action</td><td>Nothing</td><td>None (fully offline; uses bundled signed <code>advisories.json</code> and cached notices)</td></tr>
+<tr><td><code>--osv</code></td><td>Lockfile and installed Python package names and versions to <code>api.osv.dev</code></td><td>OSV vulnerability records</td></tr>
+<tr><td><code>--org ORG</code></td><td>Your GitHub token to <code>api.github.com</code> (unredirected header); public package names and versions to <code>api.osv.dev</code> (private-registry npm packages held back)</td><td>Repo trees, lockfiles/agent configs in memory, OSV records, CISA KEV</td></tr>
+<tr><td><code>--mcp</code> / <code>--skill</code> / <code>--hook</code></td><td>Only the single package name (to <code>npmjs.org</code> / <code>pypi.org</code>, never private registries) or GitHub skill path being installed</td><td>Packument/tarball in memory or GitHub skill files</td></tr>
+<tr><td><code>--watch --notify</code> / <code>--mail</code></td><td>Changed findings (item, path, status) to the webhook or address you name</td><td>Same as default scan</td></tr>
+<tr><td><code>--fix</code></td><td>Nothing to us</td><td>Updates from your machine's own configured apt, dnf or Homebrew sources after you type <code>yes</code></td></tr>
+</table>
+<p class="muted"><strong>Machine-readable &amp; CI interfaces:</strong> <code>--json FILE</code> (findings and agent inventory), <code>--hook</code> (Claude Code <code>PreToolUse</code> JSON protocol on <code>Bash|Write|Edit|MultiEdit</code>), <code>--cve ID</code> (exit codes <code>0</code> / <code>1</code> / <code>3</code>), <code>--new-since BASE_JSON</code>, and the <a href="https://github.com/abhay-avagama/security-inspector#github-action">GitHub Action</a> (<code>abhay-avagama/security-inspector@v1</code>). Live benchmark: our <a href="/blog/skills-sh-census-december-2026/">22 December 2026 sweep of 2,058 skills.sh repositories</a> (1,283 live scanned, including the <code>oast.pro</code> false-positive fix).</p>
 
 <p class="muted">Running agents or MCP servers in production? Avagama Consulting does fixed-scope <a href="https://avagama.co/services/">security reviews</a> of agents, their tools and the servers they run on.</p>
 

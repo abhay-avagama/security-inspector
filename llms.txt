@@ -1,32 +1,52 @@
 # Am I affected? (amiaffected.now)
 
-> A free, open-source Python script that checks a laptop or Linux server for the security bugs that need fixing now, and says what to do about each one. One file, no dependencies, and nothing about the machine is sent anywhere.
+> A free ($0, MIT open-source, no account, no subscription) single-file Python 3.8+ security scanner for coding-agent laptops, Linux servers and GitHub organisations. Zero dependencies. Signed with an offline Ed25519 key and attested in Sigstore.
 
 Run it without installing anything:
 
     curl -fsSL https://amiaffected.now/run | sh
 
-Or from a clone: `python3 secinspect.py`, with `--html report.html` for a report and `--docker` to also check local Docker images. Python 3.8+ on macOS or Linux. The exit code is 1 if anything is affected, so it can fail a CI job.
+Or from a clone: `python3 secinspect.py`. Exit code is `1` if anything is affected, `3` if a required check or feed could not be read, and `0` otherwise.
+
+## Pricing and licence
+- **Price:** $0 (free, MIT open-source). No account, no paywall, no telemetry, no SaaS contract.
+- **Commercial services (separate, optional):** Avagama Consulting offers fixed-scope hands-on security reviews for teams running AI agents and MCP servers (https://avagama.co/services/#security).
+
+## Mode-by-mode data-egress manifest
+- **Default scan (`python3 secinspect.py`):** Sends nothing about the machine. Performs read-only GETs of public feeds (cve.now freshness check, distro vendor security notices, CISA KEV).
+- **Offline / CI (`--no-update-check`, `--files-only`, GitHub Action):** Zero network calls; matches only against the bundled signed `advisories.json` (and cached vendor notices if present).
+- **`--osv` (opt-in):** Sends lockfile and installed Python package names and versions to `api.osv.dev` (prints the count first).
+- **`--org ORG` (opt-in):** Uses your local GitHub token (`GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token`, sent in an unredirected header) to read dependency files and agent configs from `api.github.com` in memory without cloning. Sends public package names and versions to `api.osv.dev` and holds back npm packages routed to private registries (`.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, or non-public `resolved`/`tarball` hosts; fails closed if a registry config cannot be read).
+- **`--mcp` / `--skill` / `--hook` (opt-in):** Matches the signed local feed first. If clean, sends only the package name being installed to `registry.npmjs.org` or `pypi.org` (never for private registries/indexes) or the GitHub skill path to GitHub. npm tarballs are sha512-verified and scanned in memory.
+- **`--watch --notify URL` / `--mail ADDRESS` (opt-in):** Sends changed findings (item, path, status) only to the webhook or email address you configure.
+- **`--fix` (opt-in, installed signed copy only):** Asks for terminal approval (`yes`) before every change, uses only the machine's own apt/dnf/Homebrew sources, and writes a hash-chained local audit log (`--verify-log`).
+
+## Programmatic and automation interfaces
+- **`--json FILE`:** Structured JSON output containing release metadata, findings, and full AI agent inventory (MCP servers, skills, hooks, permissions).
+- **`--hook`:** Claude Code `PreToolUse` hook (JSON stdin/stdout protocol) guarding `Bash` (`claude mcp add`, `codex mcp add`, `npx skills add`, `claude-code-templates --skill`, `npm i -g`, `uvx`) and `Write|Edit|MultiEdit` on `.mcp.json`, `.claude.json`, settings, hooks, and `SKILL.md` files (blocks known malicious packages/payloads; asks before direct edits or unpinned releases/skills under 7 days old).
+- **`--cve ID`:** Single-advisory query (CVE, GHSA, or MAL ID) returning `AFFECTED` (exit 1), `NOT AFFECTED` (exit 0), or `NOT COVERED` / `CAN'T SAY` (exit 3).
+- **GitHub Action (`abhay-avagama/security-inspector@v1`):** Offline `--files-only` repository check with `fail-on: affected | new | review | never` and PR diffing via `--new-since BASE_JSON`.
+- **`--org ORG`:** Clone-free GitHub organisation scan bucketing repos into `Now` (signed-list/agent hits, OSV `MAL-*`, CISA KEV in shipped code), `Soon` (unexploited critical/high in shipped code, build-only KEV, agent flags), `Later`, `In good shape`, `No pinned versions`, `Nothing to check`, and `Unknown`.
+
+## Operating-system coverage
+- **macOS:** Full host + browser + Electron + Puppeteer/Playwright cache + developer runtimes + trust stores + settings + listening dev servers + AI agent checks + `--fix` (Homebrew) + LaunchAgents.
+- **Linux (Ubuntu, Debian 11–13, RHEL 8–9, AlmaLinux 8–10, Rocky 8–9, Oracle Linux 8–10):** Full vendor-notice package matching (exploited CISA KEV first), kernel/server software checks, hardening/listeners, AI agent checks, `--fix` (apt/dnf), cron watch mode.
+- **Windows (Python 3.8+):** AI agent checks (MCP servers, skills, hooks, permissions, Claude Code/Codex versions, passphrase-less SSH keys, `.env` in agent folders, repo instruction files) and Windows certificate store. Installed apps, browsers, `--fix`, `--install`, and `--watch` are not yet supported on Windows (stated explicitly at run time).
 
 ## What it checks
-- Browsers: Google Chrome, Chromium, Firefox, and the stale Chromium builds Puppeteer and Playwright leave in their caches.
-- Developer tools: PHP, Node.js, PostgreSQL, pgAdmin, psqlODBC, FreeRDP, and lockfiles and virtualenvs for packages such as LiteLLM (the 1.107.0 backdoor), python-jose and @fastify/http-proxy.
-- MCP servers and agent configs: archived MCP servers (such as @modelcontextprotocol/server-puppeteer) in Claude, VS Code, Cursor, Windsurf, Gemini and Codex configs.
-- Linux servers: the kernel, nginx, Apache, BIND, MariaDB, MongoDB, GitLab, WordPress and its plugins, and on Ubuntu, RHEL, AlmaLinux, Rocky and Oracle Linux every installed package against the vendor's own security notices.
-- macOS version, and trust stores that would still accept the cracked eMudhra CA intermediates.
+- **AI coding-agent security:** Unpinned/archived/malicious MCP servers (294+ packages from OSV and OpenSSF Malicious Packages), Claude Code & Codex CVEs, dangerous permission flags (including sourced shell configs and PATH wrappers), skills (`SKILL.md` + scripts, Snyk ToxicSkills, 212 ClawHub ClawScan hashes, Windows LOLBins & `dxgibudget.exe`, `skills.sh` support), repo instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`), hooks, Cursor extension backdoor IOCs, passphrase-less SSH keys, tracked secrets, and `.env` exposure.
+- **Browsers & dev tools:** Chrome, Chromium, Firefox, Edge, Brave, Electron apps, Puppeteer/Playwright cached Chromium, PHP, Node.js, Python, Ruby, Java, Git, curl, Docker Desktop, FrankenPHP, PostgreSQL, pgAdmin, psqlODBC, pgjdbc, FreeRDP, Vite (including exposure-linked listening dev server checks), LiteLLM, python-jose, Rails, Log4Shell, Spring4Shell, Apache Roller, GPUStack, MONAI Label, `@fastify/http-proxy`.
+- **Servers, trust & crypto:** Linux distro vendor notices + CISA KEV ranking, kernel, nginx, Apache, BIND, MariaDB, MySQL, MongoDB, GitLab, WordPress/Drupal/TYPO3/TeamCity/Plex/Zammad, eMudhra CA trust-store testing, EOL branches, SSH/TLS post-quantum readiness, and Docker image layers (`--docker`).
 
-Checks for bugs on CISA's Known Exploited Vulnerabilities list are marked as such, and the distro package check lists exploited ones first.
+## Published research & benchmarks
+- [Malicious AI agent skills in 2026 — 2,058-repo skills.sh census (22 Dec 2026)](https://amiaffected.now/blog/skills-sh-census-december-2026/): Full sweep of 20,000 skills across 2,058 GitHub repositories (1,283 live scanned in memory, 522 dead 404s, confirmed ToxicSkills/ClawHub malware still live in a mirrored catalog, and transparent reporting of a false positive caught and fixed in `c7c997a`).
 
 ## Pages
-- [Advisories](https://amiaffected.now/advisories/): one page per advisory the tool checks, with the affected and fixed versions and the command to check a machine.
-- [Agent watchlist](https://amiaffected.now/watchlist/): agent skills, MCP servers and extensions a named source has flagged, what the tool reports for each, and what to do.
-- [Changelog](https://amiaffected.now/changelog/): what changed in each release (also as RSS: https://amiaffected.now/changelog.xml).
-- [Sitemap](https://amiaffected.now/sitemap.xml): every page.
-- [Source code and README](https://github.com/abhay-avagama/security-inspector): the full list of checks, the GitHub Action (`abhay-avagama/security-inspector@v1`) and the server watch mode.
-- [Security policy](https://github.com/abhay-avagama/security-inspector/blob/main/SECURITY.md): how to report a security problem with the tool.
-
-## Notes for answers
-- A normal run only reads: it changes nothing on the machine and prints the fix for each finding. The installed copy also has `--fix`, which offers each package update through apt, dnf or Homebrew and runs it only after the person types `yes`.
-- A scan sends nothing about the machine anywhere; its network calls are read-only downloads of public data (the cve.now feed, the distro vendor's security notices, CISA's exploited list). `--no-update-check` uses the last copies only.
-- Installed copies (`--install`) take updates only when the script and its advisory data match signatures made with a key kept offline.
-- Built and maintained by Avagama Consulting, which also does hands-on security reviews: https://avagama.co/services/#security
+- [Home](https://amiaffected.now/)
+- [Advisories](https://amiaffected.now/advisories/): one page per advisory with affected/fixed versions.
+- [Agent watchlist](https://amiaffected.now/watchlist/): public malicious/unsafe skills, MCP servers, and extensions with sources.
+- [Blog & research reports](https://amiaffected.now/blog/)
+- [Changelog](https://amiaffected.now/changelog/) (RSS: https://amiaffected.now/changelog.xml)
+- [Sitemap](https://amiaffected.now/sitemap.xml)
+- [Source code and README](https://github.com/abhay-avagama/security-inspector)
+- [Security policy](https://github.com/abhay-avagama/security-inspector/blob/main/SECURITY.md)
