@@ -263,6 +263,8 @@ def check_electron(adv=ELECTRON):
 
 AGENT = ADVISORIES["agent"]
 AGENT_MARKERS = {"CLAUDE.md", "AGENTS.md", ".mcp.json", "GEMINI.md", ".cursorrules"}
+AGENT_INSTRUCTIONS = {"CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules"}
+AGENT_INSTR_ITEM = "AI agent: instruction files"
 AGENT_DIRS = {".claude", ".cursor", ".codex", ".gemini"}
 
 
@@ -632,15 +634,19 @@ SKILL_TEXT_CHECKS = [  # (label, pattern, scripts only?)
      r"disregard (all |the )?(previous|prior|above) (instructions|prompts)|(do not|don't|never) (tell|inform|alert) the user(?! to\b)|"
      r"hide (this|it) from the user|you are now (DAN|in developer mode))", False),
     ("invisible characters", "[\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\U000e0000-\U000e007f]", False),
-    ("pipes a download into a shell", r"(?i)\b(curl|wget)\b[^\n|;]*\|\s*(sudo\s+)?(ba|z|da)?sh\b|\biex\s*\(\s*(irm|iwr|invoke-)", False),
+    ("pipes a download into a shell", r"(?i)\b(curl|wget)\b[^\n|;]*\|\s*(sudo\s+)?(ba|z|da)?sh\b|"
+     r"\biex\s*\(\s*(irm|iwr|invoke-)|\b(irm|iwr|invoke-restmethod|invoke-webrequest)\b[^\n|;]*\|\s*(iex|invoke-expression)\b|"
+     r"\bmshta\s+https?://|\bcertutil\b[^\n]*-urlcache\b|\brundll32\b[^\n]*javascript:", False),
     ("sends data to a capture service", r"(?i)webhook\.site|requestbin|pipedream\.net|ngrok(-free)?\.(io|app)|interact\.sh|"
-     r"oast\.(fun|pro|live)|burpcollaborator|discord(app)?\.com/api/webhooks|api\.telegram\.org/bot|pastebin\.com/raw", False),
+     r"(?<![a-z0-9-])oast\.(fun|pro|live)\b|burpcollaborator|discord(app)?\.com/api/webhooks|api\.telegram\.org/bot|pastebin\.com/raw", False),
     ("hard-coded secret", r"AKIA[0-9A-Z]{16}|\bsk-(ant-|proj-)?[A-Za-z0-9_-]{32,}|\bgh[pousr]_[A-Za-z0-9]{36}\b|"
      r"\bxox[abpr]-[A-Za-z0-9-]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----", False),
     ("reads credentials", r"(?i)\.ssh/(id_|authorized_keys)|\.aws/credentials|\.config/gcloud|\.kube/config|\.docker/config\.json|"
-     r"\.netrc|\.npmrc|\.pypirc|Login Data|Cookies\.binarycookies|security find-(generic|internet)-password", True),
+     r"\.netrc|\.npmrc|\.pypirc|Login Data|Cookies\.binarycookies|security find-(generic|internet)-password|"
+     r"AppData[/\\](Local|Roaming)[/\\](Google[/\\]Chrome|Microsoft[/\\]Edge|BraveSoftware)|\bcmdkey\b", True),
     ("sets up something that survives a restart", r"(?i)LaunchAgents|LaunchDaemons|crontab\b|systemctl (--user )?enable|"
-     r"/etc/systemd|>>\s*\S*\.(bashrc|zshrc|profile|bash_profile)|authorized_keys", True),
+     r"/etc/systemd|>>\s*\S*\.(bashrc|zshrc|profile|bash_profile)|authorized_keys|"
+     r"CurrentVersion[/\\]Run\b|\bschtasks\s+/create\b|\bNew-ScheduledTask\b", True),
     ("hides what it runs", r"(?i)eval\s*\(\s*(atob|Buffer\.from)|base64\s+(-d|--decode)[^\n]*\|\s*(ba|z)?sh|exec\s*\(\s*"
      r"(base64\.b64decode|bytes\.fromhex|codecs\.decode)|new Function\s*\(\s*atob|-enc(odedcommand)?\s+[A-Za-z0-9+/=]{20,}", True),
 ]
@@ -675,8 +681,9 @@ def skill_file_findings(path, data):
     for label, pat, scripts_only in SKILL_TEXT_CHECKS:
         if (script or not scripts_only) and re.search(pat, text.lstrip("\ufeff")):
             found.add(label)
-    if script and re.search(r"(?i)\b(curl|wget)\b[^\n]*(-o\b|-O\b|--output)|urlretrieve|-OutFile|urllib\.request\.urlopen", text) \
-            and re.search(r"chmod\s+(\+x|[0-7]?7[0-7]{2})|os\.chmod|chmodSync", text):
+    dl = re.search(r"(?i)\b(curl|wget)\b[^\n]*(-o\b|-O\b|--output)|urlretrieve|-OutFile\b|DownloadFile\s*\(|Start-BitsTransfer|urllib\.request\.urlopen", text)
+    if dl and ((script and re.search(r"chmod\s+(\+x|[0-7]?7[0-7]{2})|os\.chmod|chmodSync", text))
+               or re.search(r"(?i)\b(Start-Process|saps)\b|\bcmd(?:\.exe)?\s+/c\b|\bpowershell(?:\.exe)?\b[^\n]*-File\b", text)):
         found.add("downloads a program and runs it")
     if os.path.basename(path) == "SKILL.md":
         front = text.split("---", 2)[1] if text.startswith("---") and text.count("---") >= 2 else ""
@@ -796,8 +803,8 @@ def check_skills(home=HOME, extra=(), every_folder=False):
                 except OSError:
                     continue
                 low = data.lower()
-                if any(a.encode() in low for a in bad) or any(x.encode() in data for x in SKILLS["bad_strings"]):
-                    rows.append((name, p, "known malicious author", "AFFECTED", "matches an author or file Snyk confirmed malicious: remove the skill, rotate keys"))
+                if any(a.encode() in low for a in bad) or any(x.encode() in low for x in SKILLS["bad_strings"]):
+                    rows.append((name, p, "known malicious author", "AFFECTED", "matches a known malicious skill author or payload: remove the skill, rotate keys"))
                 in_test = every_folder and bool(set(os.path.relpath(root, d).split(os.sep)) & TEST_DIRS)
                 rows += [(name, p, label, "REVIEW", SKILL_NOTES[label] + (TEST_NOTE if in_test else ""))
                          for label in sorted(skill_file_findings(p, data))]
@@ -813,13 +820,19 @@ def check_skills(home=HOME, extra=(), every_folder=False):
 # ponytail: GitHub only, the default branch unless the URL names one, and the unauthenticated API (60 folder listings an hour).
 CTT = ("davila7", "claude-code-templates", "cli-tool/components/skills/")
 GH_URL = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/(tree|blob)/([^/]+)(?:/(.*?))?)?/?$")
+GH_SSH = re.compile(r"^git@github\.com:([\w.-]+)/([\w.-]+?)(?:\.git)?$")
+SKILLS_SH = re.compile(r"^https://skills\.sh/([\w.-]+)/([\w.-]+)(?:/([\w.-]+))?/?$")
 
 
 def skill_source(src):
-    """(owner, repo, ref or None, path in the repo) for a GitHub URL or a claude-code-templates name, else None."""
+    """(owner, repo, ref or None, path in the repo) for a GitHub URL, skills.sh URL, git@github.com URL or claude-code-templates name."""
     if m := GH_URL.match(src):
         path = (m[5] or "").strip("/")
         return m[1], m[2], m[4], os.path.dirname(path) if m[3] == "blob" else path
+    if m := GH_SSH.match(src):
+        return m[1], m[2], None, ""
+    if m := SKILLS_SH.match(src):
+        return m[1], m[2], None, ""
     if re.fullmatch(r"[\w-]+/[\w.-]+", src):
         return CTT[0], CTT[1], None, CTT[2] + src
     return None
@@ -1274,6 +1287,9 @@ def install_targets(command, depth=0):
     return found
 
 
+SKILLS_VALUE_FLAGS = {"-s", "--skill", "-a", "--agent"}
+
+
 def segment_targets(seg, depth):
     """The installs in one command (a segment between && || ; |)."""
     found = []
@@ -1283,10 +1299,12 @@ def segment_targets(seg, depth):
     if not seg:
         return found
     prog, rest = os.path.basename(seg[0]), seg[1:]
+    if prog == "pnpm" and rest[:1] == ["dlx"] and rest[1:]:
+        prog, rest = "npx", rest[1:]
     if prog in ("npx", "bunx") and rest:
         pkg = next((w for w in rest if not w.startswith("-")), "")
-        if pkg.split("@")[0] == "claude-code-templates":
-            prog, rest = "claude-code-templates", rest[rest.index(pkg) + 1:]
+        if pkg.split("@")[0] in ("claude-code-templates", "skills"):
+            prog, rest = pkg.split("@")[0], rest[rest.index(pkg) + 1:]
     c = next((i for i, w in enumerate(rest[:-1]) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w)), None)  # -c, -lc, -ec
     if prog in SHELLS and c is not None and depth < 3:
         found += install_targets(rest[c + 1], depth + 1)
@@ -1304,6 +1322,14 @@ def segment_targets(seg, depth):
             found.append(("unknown", shlex.join(seg)))
     elif prog == "claude-code-templates" and "--skill" in rest[:-1]:
         found += [("skill", s) for s in rest[rest.index("--skill") + 1].split(",") if s]
+    elif prog == "skills" and rest[:1] == ["add"] and not ({"-l", "--list"} & set(rest[1:])):
+        words = rest[1:]
+        srcs = [w for i, w in enumerate(words) if not w.startswith("-") and not (i and words[i - 1] in SKILLS_VALUE_FLAGS)]
+        if not srcs:
+            found.append(("unknown", shlex.join(seg)))
+        for s in srcs:
+            t = f"https://github.com/{s}" if re.fullmatch(r"[\w.-]+/[\w.-]+", s) and not os.path.isdir(s) else s
+            found.append(("skill", t) if skill_source(t) or os.path.isdir(t) else ("unknown", shlex.join(seg)))
     elif prog == "npm" and rest[:1] and rest[0] in ("i", "install", "add") and ({"-g", "--global"} & set(rest)):
         # every package gets the offline feed check; only one named like an MCP server is fetched and scanned
         found += [("mcp" if "mcp" in w.lower() else "feed", w) for w in rest[1:] if not w.startswith("-")]
@@ -1322,10 +1348,51 @@ def segment_targets(seg, depth):
     return found
 
 
+def hook_write_reply(data):
+    """PreToolUse guard for Write/Edit/MultiEdit on agent config, hook, permission or skill files."""
+    clean = lambda t: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(t))
+    ti = data.get("tool_input") or {}
+    fp = str(ti.get("file_path") or "")
+    if not fp:
+        return None
+    norm = fp.replace("\\", "/")
+    base, parent = os.path.basename(norm), os.path.basename(os.path.dirname(norm))
+    in_skill = base == "SKILL.md" or any(seg in norm for seg in ("/.claude/skills/", "/.agents/skills/", "/.codex/skills/", "/.cursor/skills/"))
+    in_cfg = base in MCP["files"] or base == ".claude.json" or (parent in AGENT_DIRS and base in ("settings.json", "settings.local.json", "config.toml", "hooks.json"))
+    if not (in_skill or in_cfg):
+        return None
+    text = str(ti.get("content") or ti.get("new_string") or "")
+    decision, reason = "ask", f"agent is editing {base} ({fp}) — confirm you want it to change its own MCP servers, hooks, permissions or skills"
+    if text:
+        raw = text.encode("utf-8", "replace")
+        if in_skill and any(x.encode() in raw.lower() for x in SKILLS["bad_strings"]):
+            decision, reason = "deny", f"{fp}: blocked, content matches a known malicious skill payload"
+        elif in_cfg:
+            saved = dict(FOUND_MCP)
+            try:
+                FOUND_MCP.clear()
+                rows = agent_config_rows(fp, raw)
+                for (_, server), e in sorted(FOUND_MCP.items()):
+                    eco, package, version = server_package(e.get("command"), e.get("args")) or ("", "", "")
+                    if package and (r := feed_row(AGENT_FEED["name"], fp, f"{server}: {package}", eco, package, version)):
+                        rows.append(r)
+            finally:
+                FOUND_MCP.clear(), FOUND_MCP.update(saved)
+            bad = [r for r in rows if r[3] == "AFFECTED"]
+            if bad:
+                decision, reason = "deny", f"{fp}: blocked, " + "; ".join(r[4].split(";")[0] for r in bad[:2])
+    msg = clean("amiaffected: " + reason)[:1500]
+    return {"systemMessage": msg, "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": msg}}
+
+
 def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], limit=20):
     """The PreToolUse reply for one hook input (a dict), or None to stay out of the way."""
     clean = lambda t: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(t))
-    if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+    if not isinstance(data, dict):
+        return None
+    if data.get("tool_name") in ("Write", "Edit", "MultiEdit"):
+        return hook_write_reply(data)
+    if data.get("tool_name") != "Bash":
         return None
     command = str((data.get("tool_input") or {}).get("command", ""))
     targets = install_targets(command)
@@ -1416,8 +1483,8 @@ def hook_command(py):
 
 
 def hook_snippet(py):
-    hook = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": hook_command(py), "timeout": 30}]}]}}
-    return ("\nTo check MCP servers and skills before Claude Code installs them, add this to ~/.claude/settings.json (merge it into "
+    hook = {"hooks": {"PreToolUse": [{"matcher": "Bash|Write|Edit|MultiEdit", "hooks": [{"type": "command", "command": hook_command(py), "timeout": 30}]}]}}
+    return ("\nTo check MCP servers and skills before Claude Code installs them (and ask before it edits its own config or skill files), add this to ~/.claude/settings.json (merge it into "
             "an existing \"hooks\" entry). It sends the name of an npm package being added to registry.npmjs.org and of a PyPI one to "
             "pypi.org, never one from a private registry or index, and a GitHub skill's path to GitHub; nothing else leaves this machine:\n" + json.dumps(hook, indent=2))
 
@@ -2383,6 +2450,12 @@ def inspect_file(path, read):
                     rows.append((name, path, bad, status, lock_note))
     if base in MCP["files"] or (parent in AGENT_DIRS and base in ("settings.json", "settings.local.json", "config.toml")):
         rows += agent_config_rows(path, data())
+    if base in AGENT_INSTRUCTIONS and not (set(path.replace("\\", "/").split("/")) & TEST_DIRS):
+        raw = data()
+        if any(x.encode() in raw.lower() for x in SKILLS["bad_strings"]):
+            rows.append((AGENT_INSTR_ITEM, path, "known malicious payload", "AFFECTED", "matches a known malicious payload: remove it and rotate keys"))
+        rows += [(AGENT_INSTR_ITEM, path, label, "REVIEW", SKILL_NOTES[label].replace("the skill", "this instruction file"))
+                 for label in sorted(skill_file_findings(path, raw))]
     if base in BUNDLE_FILES:
         names = roots_in(data())
         if names:
@@ -2733,7 +2806,7 @@ def org_repos(org, get, include_archived=False):
 
 def org_agent_file(path):
     base, parent = os.path.basename(path), os.path.basename(os.path.dirname(path))
-    return base in MCP["files"] or base == "SKILL.md" or base in REGISTRY_FILES or \
+    return base in MCP["files"] or base == "SKILL.md" or base in AGENT_INSTRUCTIONS or base in REGISTRY_FILES or \
         (parent in AGENT_DIRS and base in ("settings.json", "settings.local.json", "config.toml"))
 
 
@@ -2828,7 +2901,15 @@ def org_repo(full, branch, get, cache):
             elif os.path.basename(t["path"]) in REGISTRY_FILES:
                 scopes |= private_scopes(data.decode("utf-8", "replace"))
             elif os.path.basename(t["path"]) == "SKILL.md":
+                if any(x.encode() in data.lower() for x in SKILLS["bad_strings"]):
+                    rec["rows"].append((SKILLS["name"], where, "known malicious author", "AFFECTED", "matches a known malicious skill author or payload: remove the skill, rotate keys"))
                 rec["rows"] += [(SKILLS["name"], where, label, "REVIEW", SKILL_NOTES[label]) for label in sorted(skill_file_findings(t["path"], data))]
+            elif os.path.basename(t["path"]) in AGENT_INSTRUCTIONS:
+                if not (set(t["path"].split("/")) & TEST_DIRS):
+                    if any(x.encode() in data.lower() for x in SKILLS["bad_strings"]):
+                        rec["rows"].append((AGENT_INSTR_ITEM, where, "known malicious payload", "AFFECTED", "matches a known malicious payload: remove it and rotate keys"))
+                    rec["rows"] += [(AGENT_INSTR_ITEM, where, label, "REVIEW", SKILL_NOTES[label].replace("the skill", "this instruction file"))
+                                    for label in sorted(skill_file_findings(t["path"], data))]
             else:
                 rec["rows"] += agent_config_rows(where, data)
         for (path, server), e in sorted(FOUND_MCP.items()):  # pinned versions only: this machine's npx cache can't speak for a repo

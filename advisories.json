@@ -1,5 +1,5 @@
 {
-  "release": {"script_sha256": "ede034b780975c6f6d2721580eef63a513751552a4d1f84cc6d737f415021c13", "released": "2026-12-22T11:27:07Z"},
+  "release": {"script_sha256": "681b10386ced31e87fe0636246d5a2addf852a2491c8680dfa88a7158f8a262b", "released": "2026-12-22T12:26:05Z"},
   "versions": [
     {
       "name": "PHP",
@@ -2527,7 +2527,8 @@
       "NET_NiNjA.v1.2"
     ],
     "bad_strings": [
-      "openclaw-core"
+      "openclaw-core",
+      "dxgibudget.exe"
     ]
   },
   "skill_flags": {"name": "AI agent: skill flagged by ClawHub", "source": "https://huggingface.co/datasets/OpenClaw/clawhub-security-signals-live", "about": "SKILL.md files that ClawScan, ClawHub's own scanner, rates malicious with high confidence, from the weekly dataset OpenClaw publishes. Matched by a SHA-256 of SKILL.md with its ends trimmed. Machine verdicts, not confirmed cases.", "checked": "2026-12-03T19:11:03Z", "snapshot": "clawhub-merged-20261130T070059Z-2afc9ccf", "skills": [
