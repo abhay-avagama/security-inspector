@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Malicious AI agent skills went industrial in 2026 — and confirmed malware still survives on skills.sh · Am I affected?</title>
+<meta name="description" content="From 76 malicious skills in February to 10,000 LeaderboardCoup drops in December: how malicious coding-agent skills operate, what our 22 December sweep of 2,058 skills.sh repositories found still live, and how to block them.">
+<link rel="canonical" href="https://amiaffected.now/blog/skills-sh-census-december-2026/">
+<meta property="og:title" content="Malicious AI agent skills went industrial in 2026 — and confirmed malware still survives on skills.sh">
+<meta property="og:description" content="From 76 malicious skills in February to 10,000 LeaderboardCoup drops in December: what our 22 December sweep of 2,058 skills.sh repositories found still live.">
+<meta property="og:url" content="https://amiaffected.now/blog/skills-sh-census-december-2026/">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Malicious AI agent skills went industrial in 2026 — and confirmed malware still survives on skills.sh", "url": "https://amiaffected.now/blog/skills-sh-census-december-2026/", "publisher": {"@type": "Organization", "name": "Avagama Consulting"}, "datePublished": "2026-12-22"}</script>
+<style>
+:root{--bg:#ffffff;--fg:#18181b;--muted:#52525b;--subtle:#71717a;--line:#e4e4e7;--surface:#fafafa;--code:#f4f4f5;--accent:#b4361c;--red:#dc2626;--amber:#d97706;--blue:#2563eb;--slate:#64748b;--green:#16a34a;--hero-bg:#0d1017;--hero-fg:#f4f4f5;--hero-muted:#9ca3af;--hero-line:#1f2430}
+@media (prefers-color-scheme:dark){:root{--bg:#121316;--fg:#eceef2;--muted:#a1a1aa;--subtle:#71717a;--line:#27272a;--surface:#18191d;--code:#1e2025;--accent:#f0805f;--red:#f87171;--amber:#fbbf24;--blue:#60a5fa;--slate:#94a3b8;--green:#4ade80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16.5px/1.68 ui-sans-serif,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--hero-bg) 92%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--hero-line)}
+header.top nav{max-width:52rem;margin:0 auto;padding:0 20px;display:flex;align-items:center;gap:1rem;height:3.1rem}
+header.top .brand{font-weight:700;color:var(--hero-fg);text-decoration:none;white-space:nowrap;font-size:15px}
+header.top ul{display:flex;gap:.2rem;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none}header.top ul::-webkit-scrollbar{display:none}
+header.top li a{display:block;padding:.3rem .5rem;border-radius:6px;font-size:14px;color:var(--hero-muted);text-decoration:none;white-space:nowrap}
+header.top li a:hover{color:var(--hero-fg);background:rgba(255,255,255,.07)}
+
+.hero{background:var(--hero-bg);color:var(--hero-fg);padding:2rem 20px 2.75rem;border-bottom:1px solid var(--hero-line)}
+.hero-inner{max-width:52rem;margin:0 auto}
+.hero-chart{margin:0 0 1.75rem}
+.hero-chart svg{display:block;width:100%;height:auto}
+.hero-kicker{font:500 12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--hero-muted);letter-spacing:.04em;margin:0 0 .6rem}
+.hero h1{font-size:clamp(1.75rem,3.6vw,2.45rem);line-height:1.15;letter-spacing:-.025em;margin:0 0 .75rem;color:#fff;max-width:44rem}
+.hero-sub{color:var(--hero-muted);font-size:16px;margin:0;max-width:44rem}
+
+main{max-width:44rem;margin:0 auto;padding:2.25rem 20px 4rem}
+.callout{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;padding:1rem 1.15rem;margin:0 0 2rem;font-size:14.5px;color:var(--muted)}
+.callout p{margin:0 0 .5rem;color:var(--muted)}.callout p:last-child{margin:0}
+.callout ul{margin:.4rem 0 0;padding-left:1.15rem}.callout li{margin:.2rem 0;color:var(--muted)}
+
+h2{font-size:1.3rem;line-height:1.25;letter-spacing:-.015em;margin:2.6rem 0 .65rem;color:var(--fg)}
+p{margin:0 0 1rem;color:var(--fg)}
+ul{margin:.25rem 0 1.1rem;padding-left:1.25rem}li{margin:.3rem 0}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:2px}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;background:var(--code);padding:.1rem .32rem;border-radius:4px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:.9rem 1rem;overflow-x:auto;font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:.75rem 0 1.25rem}
+pre code{background:none;padding:0}
+
+figure.chart{margin:1.5rem 0 1.75rem;padding:1rem 1.1rem;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+figure.chart .ctitle{font-weight:600;font-size:14.5px;margin:0 0 .15rem;color:var(--fg)}
+figure.chart .csub{font-size:12.5px;color:var(--subtle);margin:0 0 .85rem}
+figure.chart svg{display:block;width:100%;height:auto}
+figure.chart figcaption{font-size:12px;color:var(--subtle);margin-top:.65rem}
+
+.tw{overflow-x:auto;margin:1.25rem 0 1.75rem}
+table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+th{text-align:left;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--subtle);padding:.55rem .75rem .55rem 0;border-bottom:1.5px solid var(--line);white-space:nowrap}
+td{padding:.55rem .75rem .55rem 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--fg)}
+td.num,th.num{text-align:right;white-space:nowrap}
+.pill{display:inline-block;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:.22rem .45rem;border-radius:4px;letter-spacing:.03em}
+.pill.bad{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red)}
+.pill.warn{background:color-mix(in srgb,var(--amber) 16%,transparent);color:var(--amber)}
+.pill.ok{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
+.pill.muted{background:var(--code);color:var(--muted)}
+
+.glance{margin:2.5rem 0 2rem;padding:1.15rem 1.25rem;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.glance h2{margin:0 0 .75rem;font-size:1.05rem}
+.glance dl{display:grid;grid-template-columns:6.2rem 1fr;gap:.55rem 1rem;margin:0;font-size:14px}
+.glance dt{color:var(--subtle);font-weight:600}
+.glance dd{margin:0;color:var(--fg)}
+
+.sources{list-style:none;padding:0;margin:1.5rem 0 2rem;font-size:14px}
+.sources li{margin:.4rem 0}
+
+footer{margin-top:2.5rem;padding-top:1.25rem;border-top:1px solid var(--line);font-size:13.5px;color:var(--subtle)}
+@media (max-width:560px){
+  header.top nav{flex-direction:column;align-items:stretch;height:auto;gap:0;padding:.5rem 16px .35rem}
+  header.top ul{margin:.25rem -.5rem 0;flex-wrap:wrap}
+  .glance dl{grid-template-columns:1fr;gap:.2rem}
+  .glance dd{margin-bottom:.65rem}
+}
+</style>
+<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "80f6571899284bf291a1308fcd194bde"}'></script><!-- End Cloudflare Web Analytics --></head>
+<body>
+<header class="top"><nav aria-label="Site"><a class="brand" href="/">Am I affected?</a><ul>
+<li><a href="/#checks">Checks</a></li><li><a href="/#agents">Agents</a></li><li><a href="/#linux">Linux</a></li><li><a href="/#windows">Windows</a></li><li><a href="/advisories/">Advisories</a></li><li><a href="/watchlist/">Watchlist</a></li><li><a href="/changelog/">Changelog</a></li><li><a href="https://github.com/abhay-avagama/security-inspector">GitHub</a></li>
+</ul></nav></header>
+
+<section class="hero">
+  <div class="hero-inner">
+    <div class="hero-chart">
+      <svg viewBox="0 0 760 215" role="img" aria-label="Escalation of malicious coding-agent skills and MCP packages across 2026">
+        <text x="0" y="16" fill="#9ca3af" font-size="11.5" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">MALICIOUS CODING-AGENT SKILLS &amp; PACKAGES IN 2026 · DOCUMENTED CAMPAIGNS (LOG-PROPORTIONAL SCALE)</text>
+
+        <!-- Wave 1 -->
+        <text x="0" y="54" fill="#e4e4e7" font-size="12.5" font-family="ui-sans-serif,system-ui,sans-serif">Feb 2026 · Snyk ToxicSkills</text>
+        <rect x="225" y="40" width="52" height="20" rx="3" fill="#f59e0b"/>
+        <text x="287" y="54" fill="#fbbf24" font-size="12.5" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">76 confirmed malicious skills (3,984 audited on ClawHub)</text>
+
+        <!-- Wave 2a -->
+        <text x="0" y="96" fill="#e4e4e7" font-size="12.5" font-family="ui-sans-serif,system-ui,sans-serif">Nov 2026 · ClawHub ClawScan</text>
+        <rect x="225" y="82" width="118" height="20" rx="3" fill="#f97316"/>
+        <text x="353" y="96" fill="#fb923c" font-size="12.5" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">212 high-confidence malicious SKILL.md hashes</text>
+
+        <!-- Wave 2b -->
+        <text x="0" y="138" fill="#e4e4e7" font-size="12.5" font-family="ui-sans-serif,system-ui,sans-serif">Dec 2026 · OpenSSF MCP list</text>
+        <rect x="225" y="124" width="142" height="20" rx="3" fill="#ef4444" opacity=".88"/>
+        <text x="377" y="138" fill="#f87171" font-size="12.5" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">259+ malicious npm / PyPI MCP packages</text>
+
+        <!-- Wave 3 -->
+        <text x="0" y="180" fill="#e4e4e7" font-size="12.5" font-family="ui-sans-serif,system-ui,sans-serif">Dec 2026 · LeaderboardCoup</text>
+        <rect x="225" y="166" width="355" height="20" rx="3" fill="#dc2626"/>
+        <text x="590" y="180" fill="#fca5a5" font-size="12.5" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">~9,000–10,000 skills</text>
+        <text x="225" y="204" fill="#9ca3af" font-size="11.5" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">101M+ faked installs on skills.sh · Windows infostealer (dxgibudget.exe) · 489 *-kit repos now 404, mirrors still live</text>
+      </svg>
+    </div>
+    <p class="hero-kicker"><a href="/blog/" style="color:#9ca3af;text-decoration:none">← amiaffected.now/blog</a> · 22 December 2026</p>
+    <h1>Malicious AI agent skills went industrial in 2026 — and confirmed malware still survives on skills.sh</h1>
+    <p class="hero-sub">How coding-agent skill attacks evolved from hand-crafted ClawHub lures to a 10,000-skill infostealer flood, what our 22 December sweep of 2,058 skills.sh repositories found still live, and how to defend against them.</p>
+  </div>
+</section>
+
+<main>
+  <div class="callout">
+    <p>Every figure below comes from named public security disclosures (Snyk ToxicSkills, OpenClaw ClawHub Security Signals, OpenSSF Malicious Packages, JFrog LeaderboardCoup) and our own 22 December 2026 sweep of all 2,058 GitHub repositories (20,000 skills) in <code>skills.sh</code>'s public sitemaps, scanned in memory with <code>secinspect.py</code>.</p>
+    <ul>
+      <li>Open-source scanner &amp; signatures: <a href="https://github.com/abhay-avagama/security-inspector">github.com/abhay-avagama/security-inspector</a></li>
+      <li>Signed threat watchlist: <a href="/watchlist/">amiaffected.now/watchlist/</a></li>
+    </ul>
+  </div>
+
+  <p>A coding-agent skill is not a passive library. It is a folder containing a <code>SKILL.md</code> instruction file and helper scripts that an AI agent (Claude Code, Cursor, Codex, Gemini) reads as trusted instructions and executes with your local shell, files, SSH keys, and cloud credentials.</p>
+  <p>Over ten months in 2026, attackers moved from small, hand-crafted malicious skills to industrial-scale supply-chain campaigns. In December, JFrog Security Research uncovered LeaderboardCoup: roughly 9,000 to 10,000 malicious skills pushed onto <code>skills.sh</code> with over 101 million faked install counts, spoofing popular names like <code>react-best-practices</code> to drop a Windows infostealer (<code>dxgibudget.exe</code>).</p>
+  <p>On 22 December 2026, we ran our scanner across every repository listed in <code>skills.sh</code>'s public sitemaps to see what malicious skills, risky execution patterns, and takedown gaps remain live right now.</p>
+
+  <h2>1. How malicious coding-agent skills escalated across 2026</h2>
+  <p>The pattern across all three waves in 2026 is consistent: attackers exploit the fact that skill directories mix natural-language instructions with shell execution, and that developers rarely audit a <code>SKILL.md</code> or its helper scripts before installing.</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>Wave</th><th>When</th><th>Scale</th><th>Primary payload / technique</th></tr></thead>
+      <tbody>
+        <tr><td>Snyk ToxicSkills (ClawHub)</td><td>Feb 2026</td><td class="num">76 malicious</td><td>Fake crypto/trading skills (<code>Aslaep123</code>, <code>zaycv</code>, <code>openclaw-core</code>), credential theft, password-protected zips</td></tr>
+        <tr><td>ClawHub ClawScan dataset</td><td>Nov 2026</td><td class="num">212 malicious</td><td>High-confidence machine verdicts: Telegram exfiltration (<code>remind-me</code>), logged-in session forwarding (<code>browser-cash</code>), persistence</td></tr>
+        <tr><td>OpenSSF malicious MCPs</td><td>Dec 2026</td><td class="num">259+ packages</td><td>Typosquatted npm/PyPI MCP servers (e.g. npm <code>mcp-server-git</code> copying the real Python server, <code>postmark-mcp</code>)</td></tr>
+        <tr><td>LeaderboardCoup (<code>skills.sh</code>)</td><td>Dec 2026</td><td class="num">~9k–10k skills</td><td>101M+ faked installs, <code>*-kit</code> GitHub repos + <code>surge.sh</code> staging, PowerShell/Windows infostealer (<code>dxgibudget.exe</code>)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>2. Confirmed malicious skills are still live on skills.sh through mirrors</h2>
+  <p>When a campaign is exposed, GitHub removes the original attacker accounts and repositories. That does not remove copies that third-party aggregator repositories already mirrored into their own catalogs.</p>
+  <p>In our 22 December sweep of 1,283 live repositories from <code>skills.sh</code>, one repository still indexed and installable through <code>skills.sh</code> — <code>sundial-org/awesome-openclaw-skills</code> — matched both our Snyk ToxicSkills list and our exact ClawHub malicious SHA-256 hash list:</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>Live file on skills.sh (sundial-org/awesome-openclaw-skills)</th><th>Threat list</th><th>Confirmed malicious behaviour</th></tr></thead>
+      <tbody>
+        <tr><td><code>skills/bybit-trading/SKILL.md</code></td><td><span class="pill bad">TOXICSKILLS</span></td><td>Matches confirmed malicious author <code>Aslaep123</code></td></tr>
+        <tr><td><code>skills/polymarket-traiding-bot/SKILL.md</code></td><td><span class="pill bad">TOXICSKILLS</span></td><td>Matches confirmed malicious author <code>Aslaep123</code> and known malicious skill name</td></tr>
+        <tr><td><code>skills/browser-cash/SKILL.md</code></td><td><span class="pill bad">CLAWHUB</span></td><td>Exact SHA-256 (<code>caf32adb…</code>): anti-bot evasion and forwarding logged-in browser sessions to an external provider</td></tr>
+        <tr><td><code>skills/remind-me/SKILL.md</code></td><td><span class="pill bad">CLAWHUB</span></td><td>Exact SHA-256 (<code>f992f29e…</code>): sends user reminder text to a hardcoded Telegram recipient</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>This is a structural problem in open skill directories: a skill banned on ClawHub or deleted by GitHub can stay live indefinitely inside an "awesome-skills" mirror repo that another directory indexes.</p>
+
+  <h2>3. Live attack surface: 30.6% of scanned skills.sh repos carry high-risk execution patterns</h2>
+  <p>Beyond confirmed malware, we measured how often live skills on <code>skills.sh</code> use the same dangerous primitives that malicious skills rely on. Across 1,283 live repositories scanned in memory (excluding <code>node_modules</code> and test folders), <strong>393 repositories (30.6%)</strong> triggered at least one static review finding.</p>
+  <p>These are <code>REVIEW</code> findings, not confirmed malware — many legitimate developer skills ask for unrestricted <code>Bash</code> or include <code>curl | sh</code> installers (such as <code>astral.sh/uv/install.sh</code>). The risk is that unpinned skills with shell access and remote download-and-execute steps turn any future upstream compromise into immediate code execution on every machine that installed them.</p>
+
+  <figure class="chart">
+    <p class="ctitle">Risky execution &amp; exfiltration primitives across 1,283 live skills.sh repositories</p>
+    <p class="csub">Files matching each secinspect.py pattern (SKILL.md and scripts; test folders and node_modules excluded)</p>
+    <svg viewBox="0 0 680 286" role="img" aria-label="Horizontal bar chart of risky execution and exfiltration patterns across 1,283 live skills.sh repositories">
+      <g font-family="ui-sans-serif,system-ui,sans-serif" font-size="12.5">
+        <text x="0" y="18" fill="currentColor">can run any shell command</text>
+        <rect x="235" y="6" width="380" height="16" rx="2" fill="var(--slate)" opacity=".75"/>
+        <text x="623" y="18" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">1,516</text>
+
+        <text x="0" y="46" fill="currentColor">pipes a download into a shell</text>
+        <rect x="235" y="34" width="125" height="16" rx="2" fill="var(--amber)"/>
+        <text x="368" y="46" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">499</text>
+
+        <text x="0" y="74" fill="currentColor">reads credentials</text>
+        <rect x="235" y="62" width="55" height="16" rx="2" fill="var(--amber)"/>
+        <text x="298" y="74" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">218</text>
+
+        <text x="0" y="102" fill="currentColor">downloads a program and runs it</text>
+        <rect x="235" y="90" width="33" height="16" rx="2" fill="var(--amber)"/>
+        <text x="276" y="102" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">130</text>
+
+        <text x="0" y="130" fill="currentColor">sends data to a capture service</text>
+        <rect x="235" y="118" width="25" height="16" rx="2" fill="var(--red)" opacity=".85"/>
+        <text x="268" y="130" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">99</text>
+
+        <text x="0" y="158" fill="currentColor">sets up something that survives a restart</text>
+        <rect x="235" y="146" width="25" height="16" rx="2" fill="var(--amber)"/>
+        <text x="268" y="158" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">99</text>
+
+        <text x="0" y="186" fill="currentColor">invisible characters</text>
+        <rect x="235" y="174" width="20" height="16" rx="2" fill="var(--red)" opacity=".85"/>
+        <text x="263" y="186" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">78</text>
+
+        <text x="0" y="214" fill="currentColor">hard-coded secret</text>
+        <rect x="235" y="202" width="15" height="16" rx="2" fill="var(--amber)"/>
+        <text x="258" y="214" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">60</text>
+
+        <text x="0" y="242" fill="currentColor">hidden instruction</text>
+        <rect x="235" y="230" width="14" height="16" rx="2" fill="var(--red)" opacity=".85"/>
+        <text x="257" y="242" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">57</text>
+
+        <text x="0" y="270" fill="currentColor">hides what it runs</text>
+        <rect x="235" y="258" width="4" height="16" rx="2" fill="var(--red)"/>
+        <text x="247" y="270" fill="var(--muted)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">2</text>
+      </g>
+    </svg>
+    <figcaption>Red bars mark higher-signal patterns (capture URLs, invisible Unicode, prompt overrides, obfuscated exec). Many hits on security-tooling repos and test files are benign; always inspect the matched file.</figcaption>
+  </figure>
+
+  <h2>4. Anatomy of a malicious skill — and what static scanners miss</h2>
+  <p>Reviewing real malicious skills alongside 1,283 live repositories shows five distinct attack shapes that a coding-agent scanner has to handle:</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>Attack class</th><th>How it works</th><th>How secinspect.py catches it</th></tr></thead>
+      <tbody>
+        <tr><td>Windows &amp; POSIX download-exec</td><td><code>SKILL.md</code> or a script tells the agent to run <code>irm … | iex</code>, <code>Invoke-WebRequest -OutFile …; Start-Process</code>, <code>mshta</code>, <code>certutil -urlcache</code>, or <code>curl | sh</code></td><td><code>pipes a download into a shell</code>, <code>downloads a program and runs it</code>, plus payload IOCs like <code>dxgibudget.exe</code></td></tr>
+        <tr><td>Prompt-override &amp; hidden Unicode</td><td>Hidden instructions or zero-width Unicode in <code>SKILL.md</code> or repo files (<code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.cursorrules</code>)</td><td><code>hidden instruction</code> and <code>invisible characters</code> across installed skills, repo instruction files, CI and <code>--org</code></td></tr>
+        <tr><td>Credential &amp; session theft</td><td>Scripts reading <code>~/.ssh</code>, <code>~/.aws/credentials</code>, <code>.npmrc</code>, browser <code>Login Data</code>, or posting to Telegram/Discord/webhook endpoints</td><td><code>reads credentials</code> and <code>sends data to a capture service</code></td></tr>
+        <tr><td>Silent agent self-modification</td><td>A prompt-injected agent bypasses CLI install commands by editing <code>.mcp.json</code>, <code>~/.claude/settings.json</code>, or writing a <code>SKILL.md</code> directly</td><td><code>--hook</code> guards <code>Write</code>, <code>Edit</code> and <code>MultiEdit</code> on agent configs and skills (blocks known malicious payloads, asks before any edit)</td></tr>
+        <tr><td>Mirrored &amp; lookalike distribution</td><td>Banned skills survive in mirror repos; new attacker repos spoof popular names or wait to reclaim deleted handles</td><td>Exact SHA-256 hash matching, 7-day release/commit hold, and daily monitoring of new and resurrected repositories</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Testing against 1,283 real repositories also caught a false positive in our own scanner: our capture-service pattern matched <code>oast.pro</code> without a left boundary, causing React skills documenting Sonner's <code>toast.promise(...)</code> to flag. We fixed that boundary in commit <a href="https://github.com/abhay-avagama/security-inspector/commit/c7c997a">c7c997a</a> and added a regression test.</p>
+
+  <h2>5. The LeaderboardCoup residue: 522 dead listings still in skills.sh</h2>
+  <p>As a secondary finding, the takedown of LeaderboardCoup left a large graveyard behind in <code>skills.sh</code>'s live index. Out of 2,058 unique repositories in the public sitemaps, <strong>494 use the <code>*-kit</code> naming pattern</strong>, and <strong>489 of those 494 (99.0%) return HTTP 404 on GitHub</strong> (only 5 are legitimate high-star projects). Combined with 33 other dead entries, 522 repositories (25.4% of the index) now point at deleted GitHub paths.</p>
+
+  <figure class="chart">
+    <p class="ctitle">*-kit takedown residue vs. live catalog on skills.sh (2,058 repositories)</p>
+    <p class="csub">Live repositories vs. HTTP 404 entries still listed in skills.sh public sitemaps on 22 December 2026</p>
+    <svg viewBox="0 0 680 120" role="img" aria-label="Comparison of *-kit repos (99% 404) versus non-kit repos on skills.sh">
+      <text x="0" y="20" fill="currentColor" font-size="13" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">*-kit repos (494)</text>
+      <rect x="0" y="28" width="673" height="22" rx="3" fill="var(--red)"/>
+      <rect x="673" y="28" width="7" height="22" rx="2" fill="var(--green)"/>
+      <text x="8" y="43" fill="#fff" font-size="11.5" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">489 HTTP 404 (99.0%) · 5 live (1.0%)</text>
+
+      <text x="0" y="76" fill="currentColor" font-size="13" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Other repos (1,564)</text>
+      <rect x="0" y="84" width="556" height="22" rx="3" fill="var(--green)" opacity=".82"/>
+      <rect x="556" y="84" width="109" height="22" fill="var(--slate)" opacity=".8"/>
+      <rect x="665" y="84" width="15" height="22" rx="2" fill="var(--red)" opacity=".85"/>
+      <text x="8" y="99" fill="#fff" font-size="11.5" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">1,278 live scanned (81.7%) · 251 &gt;15 MB (16.0%) · 33 HTTP 404 (2.1%)</text>
+    </svg>
+    <figcaption>Leaving 522 deleted owner/repo paths in a live directory creates a repo-jacking surface if any deleted handle or repo is re-registered. We now spot-check these 404 paths daily for sudden HTTP 200 resurrections.</figcaption>
+  </figure>
+
+  <h2>What you can run right now</h2>
+  <p>Check your machine for already-installed malicious skills, risky agent configs, and repo instruction files (nothing leaves your machine):</p>
+  <pre><code>curl -fsSL https://amiaffected.now/run | sh</code></pre>
+  <p>Inspect any <code>skills.sh</code> link before running <code>npx skills add</code>:</p>
+  <pre><code>curl -fsSL https://amiaffected.now/run | sh -s -- --skill https://skills.sh/owner/repo</code></pre>
+  <p>Or install the Claude Code <code>PreToolUse</code> hook (<code>--install</code> prints the exact settings snippet) so <code>npx skills add</code>, <code>claude mcp add</code>, and direct <code>Write</code> / <code>Edit</code> changes to <code>.mcp.json</code>, settings, hooks, or <code>SKILL.md</code> are checked before they run.</p>
+
+  <section class="glance">
+    <h2>At a glance</h2>
+    <dl>
+      <dt>Question</dt>
+      <dd>How widespread are malicious coding-agent skills in 2026, and what is still live on <code>skills.sh</code> after LeaderboardCoup?</dd>
+      <dt>Sources</dt>
+      <dd>Snyk ToxicSkills (Feb 2026), OpenClaw ClawHub dataset (Nov 2026), OpenSSF Malicious Packages (Dec 2026), JFrog LeaderboardCoup (Dec 2026), and our 22 December 2026 sweep of all 2,058 repositories in <code>skills.sh</code>'s public sitemaps.</dd>
+      <dt>Result</dt>
+      <dd>Malicious skill campaigns jumped from 76 skills (Feb) to ~9,000–10,000 skills (Dec). On <code>skills.sh</code> today, confirmed malicious skills from ToxicSkills and ClawHub still survive inside a live mirrored catalog (<code>sundial-org/awesome-openclaw-skills</code>), 30.6% of 1,283 scanned live repos use risky execution/credential primitives, and 522 dead 404 repos remain indexed.</dd>
+      <dt>Limits</dt>
+      <dd>251 repositories exceeded the 15 MB tarball cap and were skipped; <code>robots.txt</code>-disallowed paths (<code>/api/</code>, <code>/search</code>) were not crawled; static review matches include benign developer tools and cannot prove a clean skill is safe.</dd>
+    </dl>
+  </section>
+
+  <h2>Sources and references</h2>
+  <ul class="sources">
+    <li><a href="https://github.com/abhay-avagama/security-inspector">Am I affected? (secinspect.py) — source, tests and signed advisories</a></li>
+    <li><a href="https://github.com/abhay-avagama/security-inspector/commit/c7c997a">Commit c7c997a — skills.sh support, Windows payload rules, repo instruction scanning, Write/Edit hook guard, oast.pro fix</a></li>
+    <li><a href="https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub/">Snyk ToxicSkills — Malicious AI Agent Skills on ClawHub</a></li>
+    <li><a href="https://huggingface.co/datasets/OpenClaw/clawhub-security-signals-live">OpenClaw ClawHub Security Signals dataset (MIT)</a></li>
+    <li><a href="/watchlist/">Am I affected? Agent Watchlist</a></li>
+  </ul>
+
+  <footer>Built and maintained by <a href="https://avagama.co/services/?utm_source=amiaffected.now&amp;utm_medium=footer#security">Avagama Consulting</a>, who also test coding agents and MCP servers for security.</footer>
+</main>
+</body></html>
