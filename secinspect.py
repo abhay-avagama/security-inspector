@@ -1690,9 +1690,11 @@ def git_key_files(repo):
     return [os.path.join(repo, f) for f in p.stdout.decode("utf-8", "replace").split("\0") if f]
 
 
-def secret_rows(path, data):
+def secret_rows(path, data, note=None):
     """One row per kind of key in a file: what it is and the first line it is on, never the value."""
     rows = []
+    msg = note or ("a key in a project file: an agent working here, a dependency or a push to a public repo gets it. "
+                   "Rotate it, then load it from the environment or a secret manager")
     for label, rx in SECRET_KINDS if SECRET_HINT.search(data) else ():
         hits = [m for m in rx.finditer(data) if b"EXAMPLE" not in m[0].upper()]
         if label == "private key":
@@ -1707,8 +1709,77 @@ def secret_rows(path, data):
         if hits:
             line = data.count(b"\n", 0, hits[0].start()) + 1
             rows.append(("AI agent: secrets in reach", path, f"{label}, line {line}" + (f" and {len(hits) - 1} more" if len(hits) > 1 else ""),
-                         "REVIEW", "a key in a project file: an agent working here, a dependency or a push to a public repo gets it. "
-                                   "Rotate it, then load it from the environment or a secret manager"))
+                         "REVIEW", msg))
+    return rows
+
+
+HISTORY_FILES = (".zsh_history", ".bash_history", ".local/share/fish/fish_history", ".python_history", ".psql_history", ".mysql_history")
+
+
+def check_shell_history(home=HOME):
+    """Keys pasted into shell/REPL history files. Reports path, key kind and line number, never the value."""
+    rows, note = [], ("a key in shell history: anything running as you, including an agent, can read it. "
+                      "Rotate the key and clear that line from the history file")
+    for rel in HISTORY_FILES:
+        p = os.path.join(home, *rel.split("/"))
+        if not os.path.isfile(p) or os.path.islink(p):
+            continue
+        try:
+            with open(p, "rb") as fh:
+                sz = os.fstat(fh.fileno()).st_size
+                if sz > 10_000_000:
+                    fh.seek(sz - 10_000_000)  # recent 10 MB only
+                data = fh.read(10_000_000)
+        except OSError:
+            continue
+        rows += secret_rows(p, data, note=note)
+    return rows
+
+
+DEPLOY_CRED_PATHS = (
+    (".aws/credentials", "AWS static credentials",
+     lambda d: bool(re.search(rb"(?mi)^\s*aws_secret_access_key\s*=\s*(?!EXAMPLE|YOUR_)\S{8,}", d)),
+     "static AWS keys on disk: an agent or malicious skill can read them; move to AWS SSO (aws sso login) or short-lived credentials"),
+    (".kube/config", "Kubernetes credentials",
+     lambda d: bool(re.search(rb"(?mi)^\s*(client-key-data|token|password)\s*:\s*[\"']?[^\s\"']{10,}", d)),
+     "static Kubernetes token or client key on disk: an agent can reach those clusters; prefer short-lived exec-plugin auth"),
+    (".npmrc", "npm auth token",
+     lambda d: bool(re.search(rb"(?m)^[^#\n]*:_authToken\s*=\s*(?!\$\{)\S+", d)),
+     "static npm auth token on disk: an agent can publish or read private packages; use short-lived tokens or ${NPM_TOKEN}"),
+    (".pypirc", "PyPI password/token",
+     lambda d: bool(re.search(rb"(?mi)^\s*password\s*=\s*\S+", d)),
+     "static PyPI token or password on disk: switch to PyPI Trusted Publishers (OIDC) where possible"),
+    (".config/gh/hosts.yml", "GitHub CLI plaintext token",
+     lambda d: bool(re.search(rb"(?mi)^\s*oauth_token\s*:\s*\S+", d)),
+     "plaintext GitHub token in hosts.yml: run `gh auth login` so gh stores it in your system keyring instead"),
+    (".netrc", "netrc password",
+     lambda d: bool(re.search(rb"(?mi)\bpassword\s+\S+", d)),
+     "plaintext credentials in ~/.netrc: an agent or curl call can use them without asking"),
+)
+
+
+def check_deploy_creds(home=HOME):
+    """Long-lived static deploy credentials on disk in standard CLI config files. Reports path and kind only, never values."""
+    rows = []
+    for rel, label, check, note in DEPLOY_CRED_PATHS:
+        p = os.path.join(home, *rel.split("/"))
+        if not os.path.isfile(p) or os.path.getsize(p) > 2_000_000:
+            continue
+        try:
+            data = open(p, "rb").read(2_000_000)
+        except OSError:
+            continue
+        if check(data):
+            rows.append(("AI agent: secrets in reach", p, label, "REVIEW", note))
+    docker_cfg = os.path.join(home, ".docker", "config.json")
+    if os.path.isfile(docker_cfg) and os.path.getsize(docker_cfg) < 2_000_000:
+        try:
+            auths = json.load(open(docker_cfg)).get("auths") or {}
+            if isinstance(auths, dict) and any(isinstance(v, dict) and str(v.get("auth") or "").strip() for v in auths.values()):
+                rows.append(("AI agent: secrets in reach", docker_cfg, "Docker registry auth", "REVIEW",
+                             "plaintext Docker registry credentials in config.json: configure a credential helper (credsStore) instead"))
+        except (OSError, ValueError, AttributeError):
+            pass
     return rows
 
 
@@ -1751,7 +1822,7 @@ def check_mcp(rows):
                 out += agent_config_rows(p, open(p, "rb").read())
             except OSError:
                 pass
-    out += check_ssh_keys() + shell_flag_rows()
+    out += check_ssh_keys() + check_shell_history() + check_deploy_creds() + shell_flag_rows()
     for name in (MCP["name"], "AI agent: unpinned MCP servers", "AI agent: permissions", "AI agent: secrets in reach"):
         if not any(r[0] == name for r in rows + out):
             out.append((name, "-", "-", "NOT FOUND", ""))
@@ -3638,6 +3709,12 @@ def fix_for(item, where, note=""):
     if item == "AI agent: secrets in reach":
         if "/.ssh/" in where:
             return ("Put a passphrase on SSH private keys", "ssh-keygen -p -f <key>   # macOS: then ssh-add --apple-use-keychain <key>")
+        if os.path.basename(where) in {os.path.basename(h) for h in HISTORY_FILES}:
+            return ("Rotate keys found in shell history and clear those lines",
+                    "rotate each key at its provider first, then remove the matching lines from your history file")
+        if any(where.endswith("/" + rel) for rel, *_ in DEPLOY_CRED_PATHS) or where.endswith("/.docker/config.json"):
+            return ("Replace static deploy credentials on disk with short-lived or keyring auth",
+                    "AWS: aws sso login; Docker: set credsStore; gh: gh auth login (keyring); npm: use ${NPM_TOKEN}; PyPI: Trusted Publishers")
         if not os.path.basename(where).startswith(".env"):
             return ("Rotate the keys left in project files and move them out",
                     "rotate each key at its provider first (a key that sat in a file may already be known), then read it from the "

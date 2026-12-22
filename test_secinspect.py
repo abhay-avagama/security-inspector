@@ -2565,6 +2565,52 @@ def test_skills_sh_and_agent_guards():
     assert ask_set and ask_set["hookSpecificOutput"]["permissionDecision"] == "ask", ask_set
 
 
+def test_blast_radius():
+    import secinspect as si
+    with tempfile.TemporaryDirectory() as home:
+        def put(rel, text):
+            p = os.path.join(home, *rel.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "w").write(text)
+        # 1. Shell history secrets (values must never appear in rows)
+        gh_tok = "ghp_" + "A" * 36
+        put(".zsh_history", f"ls -la\nexport GITHUB_TOKEN={gh_tok}\n")
+        put(".psql_history", "SELECT 1;\n")
+        hrows = si.check_shell_history(home)
+        assert len(hrows) == 1 and hrows[0][2] == "GitHub token, line 2" and hrows[0][3] == "REVIEW", hrows
+        assert gh_tok not in str(hrows)
+        # 2. Static deploy credentials (positive cases)
+        put(".aws/credentials", "[default]\naws_access_key_id = AKIA1234567890ABCDEF\naws_secret_access_key = realSecretValue123\n")
+        put(".kube/config", "users:\n- name: prod\n  user:\n    client-key-data: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVk=\n")
+        put(".docker/config.json", json.dumps({"auths": {"https://index.docker.io/v1/": {"auth": "dXNlcjpwYXNz"}}}))
+        put(".npmrc", "//registry.npmjs.org/:_authToken=npm_rawtoken123\n")
+        put(".pypirc", "[pypi]\nusername = __token__\npassword = pypi-rawtoken\n")
+        put(".config/gh/hosts.yml", "github.com:\n  user: alice\n  oauth_token: gho_rawtoken123\n")
+        put(".netrc", "machine api.example.com login alice password rawnetrcpass\n")
+        crows = si.check_deploy_creds(home)
+        found_labels = {r[2] for r in crows}
+        assert found_labels == {"AWS static credentials", "Kubernetes credentials", "Docker registry auth",
+                                "npm auth token", "PyPI password/token", "GitHub CLI plaintext token", "netrc password"}, found_labels
+        for secret in ("realSecretValue123", "dXNlcjpwYXNz", "npm_rawtoken123", "pypi-rawtoken", "gho_rawtoken123", "rawnetrcpass"):
+            assert secret not in str(crows)
+        # 3. Clean / keyring / env-var configs must NOT flag
+        with tempfile.TemporaryDirectory() as clean_home:
+            def cput(rel, text):
+                p = os.path.join(clean_home, *rel.split("/"))
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                open(p, "w").write(text)
+            cput(".aws/credentials", "[default]\naws_secret_access_key = YOUR_SECRET_KEY\n")
+            cput(".kube/config", "users:\n- name: eks\n  user:\n    exec:\n      command: aws\n")
+            cput(".docker/config.json", json.dumps({"credsStore": "desktop", "auths": {"https://index.docker.io/v1/": {}}}))
+            cput(".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n")
+            cput(".config/gh/hosts.yml", "github.com:\n  user: alice\n  git_protocol: https\n")
+            assert si.check_deploy_creds(clean_home) == []
+        # 4. fix_plan gives distinct remediation cards
+        plan = {title for _, title, *_ in si.fix_plan(hrows + crows)}
+        assert "Rotate keys found in shell history and clear those lines" in plan, plan
+        assert "Replace static deploy credentials on disk with short-lived or keyring auth" in plan, plan
+
+
 if __name__ == "__main__":
     test_fix()
     test_agent_update()
@@ -2617,4 +2663,5 @@ if __name__ == "__main__":
     test_lock_parsing_org()
     test_org()
     test_skills_sh_and_agent_guards()
+    test_blast_radius()
     print("ok")
