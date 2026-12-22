@@ -209,6 +209,40 @@ anywhere. `@v1` moves to each tested release, so new advisories arrive without c
 Inputs: `path` (default `.`), `fail-on`, `base`, `docker: true` to also check images built earlier in the job,
 `html` for a report file.
 
+## Scan a GitHub organisation (`--org`)
+
+Check every repository in a GitHub organisation (or your own account) without cloning:
+
+```
+curl -fsSL https://amiaffected.now/run | sh -s -- --org YOUR_ORG --html org.html
+```
+
+It uses your own GitHub token (`GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token`, sent in an unredirected header),
+lists the repositories (skipping forks, and archived ones unless `--include-archived`), reads each default branch's
+file tree, and fetches only dependency files (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`,
+`requirements*.txt`, `Pipfile.lock`, `poetry.lock`, `uv.lock`, `Cargo.lock`, `go.sum`, `Gemfile.lock`, `pom.xml`)
+and agent configs (`.mcp.json`, `mcp.json`, `SKILL.md`, `.claude` / `.cursor` / `.codex` / `.gemini` settings)
+in memory. Each repository gets one summary row in a fixed bucket, followed by its findings:
+
+| Bucket | Meaning |
+|---|---|
+| **Now** (`AFFECTED`) | A signed-list or MCP/agent advisory hit, an OSV malicious package (`MAL-*`), or a CISA KEV CVE in shipped code |
+| **Soon** (`REVIEW`) | An unexploited critical or high OSV advisory in shipped code, a CISA KEV CVE in build-only code, or an agent config or skill flag |
+| **Later** (`REVIEW`) | Any other advisory (medium, low, unrated, or unexploited build-only) or other review finding |
+| **In good shape** (`OK`) | Pinned dependencies checked and nothing flagged |
+| **No pinned versions** / **Nothing to check** / **Unknown** | Only unpinned manifests (such as `build.gradle` or `package.json` with no lockfile), no dependency or agent files, or the repository could not be read |
+
+Privacy: repository contents never leave your machine. Public package names and versions go to `api.osv.dev`
+(and CISA's public KEV list is downloaded to separate exploited CVEs); any npm package whose scope or registry
+is pointed at a private host in `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, or a lockfile's `resolved` /
+`tarball` URL is held back and never sent (an unreadable registry config holds back every npm name of that
+repository). Exit code is `1` if anything is affected, `3` if any repository, tree or feed could not be read
+in full, and `0` otherwise. `--json FILE` and `--html FILE` work as usual.
+
+What to know: GitHub only, default branches only, and forks are skipped. `pom.xml` reads direct dependencies
+that state a version (including properties defined in the same file); Gradle and `package.json`-only repositories
+are named as `No pinned versions` rather than resolved.
+
 ## AI agent setup
 
 Coding agents (Claude Code, Codex, Cursor, Gemini) and their MCP servers run as you, so anything they

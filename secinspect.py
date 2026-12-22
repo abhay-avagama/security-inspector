@@ -2601,10 +2601,10 @@ def check_osv(fetch=osv_fetch):
     return osv_rows(where, fetch)[0]
 
 
-def osv_rows(where, fetch, status=None):
-    """(rows, {key: worst severity 0-3 or 9}) for {(ecosystem, name, version): [places]}, one row per place.
-    status(key, place, worst) -> (status, note prefix) overrides the default: critical or high is AFFECTED, the rest REVIEW."""
-    keys, worst_of = sorted(where), {}
+def osv_rows(where, fetch, status=None, kev=()):
+    """(rows, {key: (worst severity 0-3 or 9, malicious?, in CISA KEV?)}) for {(ecosystem, name, version): [places]}, one row
+    per place. status(key, place, worst, mal, in_kev) -> (status, note prefix) overrides the default."""
+    keys, info = sorted(where), {}
     print(f"osv: sending {len(keys)} package names and versions to api.osv.dev, nothing else", file=sys.stderr)
     try:
         found = osv_ids(fetch, [{"package": {"name": n, "ecosystem": e}, "version": v} for e, n, v in keys])
@@ -2613,27 +2613,32 @@ def osv_rows(where, fetch, status=None):
         with concurrent.futures.ThreadPoolExecutor(8) as ex:
             details = dict(zip(ids, ex.map(lambda i: fetch(OSV_VULN.format(i)), ids)))
     except (OSError, ValueError, KeyError, TypeError) as e:
-        return [(OSV_ITEM, "-", "-", "UNKNOWN", f"couldn't check with api.osv.dev: {e}")], worst_of
+        return [(OSV_ITEM, "-", "-", "UNKNOWN", f"couldn't check with api.osv.dev: {e}")], info
     norm = lambda s: re.sub(r"[-_.]+", "-", s).lower()  # PyPI: python_jose is python-jose
     rows = []
     for (eco, name, v), vids in sorted(hits.items()):
-        worst, fixes, labels = 9, [], []
+        worst, fixes, labels, mal, hit_kev = 9, [], [], False, set()
         for i in vids:
             d = details.get(i) or {}
+            aliases = list(d.get("aliases", []))
+            if i.startswith("MAL-") or any(a.startswith("MAL-") for a in aliases):
+                mal = True
+            hit_kev |= {a for a in [i] + aliases if a in kev}
             worst = min(worst, OSV_SEVERITY.get(str((d.get("database_specific") or {}).get("severity", "")).upper(), 9))
-            labels.append(next((a for a in d.get("aliases", []) if a.startswith("CVE-")), i))
+            labels.append(next((a for a in aliases if a.startswith("CVE-")), i))
             fixed = [ev["fixed"] for a in d.get("affected", []) if norm(a.get("package", {}).get("name", "")) == norm(name)
                      for r in a.get("ranges", []) for ev in r.get("events", []) if "fixed" in ev and vkey(ev["fixed"]) > vkey(v)]
             if fixed:
                 fixes.append(min(fixed, key=vkey))  # the first fix above this version, per advisory
-        sev = {0: "critical", 1: "high", 2: "medium", 3: "low"}.get(worst, "unrated")
-        note = (f"{len(vids)} known ({sev}): {', '.join(labels[:3])}{', …' if len(labels) > 3 else ''}; "
+        sev = "malicious" if mal else {0: "critical", 1: "high", 2: "medium", 3: "low"}.get(worst, "unrated")
+        note = (f"{len(vids)} known ({sev}): {', '.join(labels[:3])}{', …' if len(labels) > 3 else ''}"
+                + (f"; exploited: {', '.join(sorted(hit_kev))} in CISA KEV" if hit_kev else "") + "; "
                 + (f"fixed in {max(fixes, key=vkey)}" if fixes else "no fixed version listed"))
-        worst_of[(eco, name, v)] = worst
+        info[(eco, name, v)] = (worst, mal, bool(hit_kev))
         for p in where[(eco, name, v)]:
-            st, pre = status((eco, name, v), p, worst) if status else ("AFFECTED" if worst <= 1 else "REVIEW", "")
+            st, pre = status((eco, name, v), p, worst, mal, bool(hit_kev)) if status else ("AFFECTED" if mal or hit_kev or worst <= 1 else "REVIEW", "")
             rows.append((OSV_ITEM, p, f"{eco} {name} {v}", st, pre + note))
-    return rows or [(OSV_ITEM, f"{len(keys)} packages", "-", "OK", "no known vulnerabilities in OSV")], worst_of
+    return rows or [(OSV_ITEM, f"{len(keys)} packages", "-", "OK", "no known vulnerabilities in OSV")], info
 
 
 # --- --org: a GitHub org's dependency and agent files, without cloning ------------------------------
@@ -2855,17 +2860,18 @@ def _safe_read(read, t):
         return t, e
 
 
-def org_bucket(rec, worst_of):
+def org_bucket(rec, osv_info):
     """Now / Soon / Later / In good shape / No pinned versions / Nothing to check / Unknown, by fixed rules: Now is a signed-list
-    or agent hit, or a critical advisory in shipped code; Soon a high in shipped code, a critical in build-only code, or an agent
-    flag (a repo's agent config travels to everyone who clones it); Later any other advisory (medium, low, unrated)."""
+    or agent hit, an OSV malicious package (MAL-*), or a CISA KEV CVE in shipped code; Soon an unexploited critical or high in
+    shipped code, a CISA KEV CVE in build-only code, or an agent flag (a repo's agent config travels to everyone who clones it);
+    Later any other advisory (medium, low, unrated, or unexploited build-only)."""
     if rec["error"] and rec["error"] != "empty repository":
         return "Unknown"
-    osv = [(worst_of.get(k, 9), ship) for k, ship in rec["pkgs"].items() if k in worst_of]
+    osv = [(osv_info[k], ship) for k, ship in rec["pkgs"].items() if k in osv_info]
     other = [r for r in rec["rows"] if r[0] not in (ORG_ITEM + " file",)]
-    if any(r[3] == "AFFECTED" for r in other) or any(w == 0 and ship for w, ship in osv):
+    if any(r[3] == "AFFECTED" for r in other) or any(mal or (in_kev and ship) for (w, mal, in_kev), ship in osv):
         return "Now"
-    if any(w == 1 and ship or w == 0 for w, ship in osv) or any(r[3] == "REVIEW" and r[0].startswith("AI agent") for r in other):
+    if any((w <= 1 and ship) or in_kev for (w, mal, in_kev), ship in osv) or any(r[3] == "REVIEW" and r[0].startswith("AI agent") for r in other):
         return "Soon"
     if osv or any(r[3] == "REVIEW" for r in other):
         return "Later"
@@ -2874,7 +2880,7 @@ def org_bucket(rec, worst_of):
     return "No pinned versions" if rec["deps"] or rec["hints"] else "Nothing to check"
 
 
-def org_rows(org, get, osv_fetch_=None, include_archived=False):
+def org_rows(org, get, osv_fetch_=None, include_archived=False, kev=None, offline=False):
     """--org: (rows, exit code). One Repository row per repo, then its findings."""
     repos = org_repos(org, get, include_archived)
     print(f"org: {len(repos)} repositories in {org} (forks{'' if include_archived else ' and archived ones'} skipped)", file=sys.stderr)
@@ -2889,27 +2895,34 @@ def org_rows(org, get, osv_fetch_=None, include_archived=False):
     held = sum(r["held"] for r in recs)
     if held:
         print(f"org: {held} package versions from private registries (per each repo's .npmrc) were not sent to OSV", file=sys.stderr)
+    kev_set = kev_ids(offline) if kev is None else kev
     ship = {(f"github.com/{r['repo']}", k): s for r in recs for k, s in r["pkgs"].items()}
-    status = lambda k, place, worst: ("AFFECTED", "") if worst <= 1 and ship[(place, k)] else \
+    status = lambda k, place, worst, mal, in_kev: ("AFFECTED", "" if ship[(place, k)] else "build and test only; ") if mal or (in_kev and ship[(place, k)]) else \
         ("REVIEW", "" if ship[(place, k)] else "build and test only; ")
-    osv, worst_of = osv_rows(where, osv_fetch_ or osv_fetch, status) if where else ([], {})
+    osv, osv_info = osv_rows(where, osv_fetch_ or osv_fetch, status, kev=kev_set or set()) if where else ([], {})
     rows, code = [], 0
     for rec in recs:
         place = f"github.com/{rec['repo']}"
         mine = sorted({r for r in rec["rows"] + [r for r in osv if r[1] == place]}, key=lambda r: (STATUSES.index(r[3]), r[0], r[2]))
-        bucket = org_bucket(rec, worst_of)
-        crit = sum(worst_of.get(k) == 0 and s for k, s in rec["pkgs"].items())
-        high = sum(worst_of.get(k) == 1 and s for k, s in rec["pkgs"].items())
+        bucket = org_bucket(rec, osv_info)
+        exp = sum(osv_info[k][2] and s for k, s in rec["pkgs"].items() if k in osv_info)
+        mal_n = sum(osv_info[k][1] for k in rec["pkgs"] if k in osv_info)
+        crit = sum(osv_info[k][0] == 0 and s for k, s in rec["pkgs"].items() if k in osv_info)
+        high = sum(osv_info[k][0] == 1 and s for k, s in rec["pkgs"].items() if k in osv_info)
         agent = sum(r[0].startswith("AI agent") for r in rec["rows"])
+        urgent = ([f"{exp} exploited in shipped code"] if exp else []) + ([f"{mal_n} malicious"] if mal_n else [])
         note = rec["error"] or (f"{rec['deps']} dependency file(s), {len(rec['pkgs'])} package versions ({sum(rec['pkgs'].values())} ship); "
-                                f"{crit} critical and {high} high in shipped code; {agent} agent finding(s)"
+                                + ("; ".join(urgent) + "; " if urgent else "")
+                                + f"{crit} critical and {high} high in shipped code; {agent} agent finding(s)"
                                 + (f"; {rec['held']} private package versions not sent to OSV" if rec["held"] else ""))
         rows += [(ORG_ITEM, place, bucket, ORG_STATUS[bucket], note)] + mine
+    if kev_set is None and where:
+        rows.append(("CISA exploited list", "-", "-", "UNKNOWN", "couldn't load CISA's KEV list, so exploited CVEs in OSV couldn't be separated into Now"))
     if any(r[0] == OSV_ITEM and r[3] == "UNKNOWN" for r in osv):
         rows += [r for r in osv if r[3] == "UNKNOWN"]
     if any(r[3] == "AFFECTED" for r in rows):
         code = 1
-    elif any(r[3] == "UNKNOWN" for r in rows if r[0] in (ORG_ITEM, ORG_ITEM + " file", OSV_ITEM)) or any(r["partial"] for r in recs):
+    elif any(r[3] == "UNKNOWN" for r in rows if r[0] in (ORG_ITEM, ORG_ITEM + " file", OSV_ITEM, "CISA exploited list")) or any(r["partial"] for r in recs):
         code = 3
     return rows, code
 
@@ -3628,7 +3641,8 @@ def org_main(args):
     """--org: the table (control characters stripped: paths come from other people's repos), then --json / --html if asked."""
     try:
         get = functools.partial(github, token=github_token())
-        rows, code = org_rows(args.org, get, include_archived=args.include_archived)
+        offline = bool(getattr(args, "no_update_check", False) or os.environ.get("SECINSPECT_NO_UPDATE_CHECK"))
+        rows, code = org_rows(args.org, get, include_archived=args.include_archived, offline=offline)
     except GitHubError as e:
         print(f"org: {e}", file=sys.stderr)
         return 3

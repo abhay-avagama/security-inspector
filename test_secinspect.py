@@ -2278,6 +2278,10 @@ def test_org():
                      "\x1b[2Jevil/pom.xml": b"<dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.12</version><scope>test</scope></dependency>"},
         "acme/api": {"pom.xml": b"<dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>2.14.1</version></dependency>"},
         "acme/copy": {"package-lock.json": lock([("vite", "8.3.5", True), ("next", "16.1.7", False), ("left", "1.0.0", False)])},
+        "acme/soon": {"package-lock.json": lock([("next", "16.1.7", False)])},
+        "acme/kev": {"package-lock.json": lock([("kevpkg", "1.0.0", False)])},
+        "acme/devkev": {"package-lock.json": lock([("kevpkg", "1.0.0", True)])},
+        "acme/mal": {"package-lock.json": lock([("malpkg", "1.0.0", True)])},
         "acme/tools": {"package-lock.json": lock([("@corp/secret", "1.0.0", False), ("medium", "2.0.0", False)]), ".npmrc": b"@corp:registry=https://npm.corp.example/\n"},
         "acme/gradle": {"build.gradle": b"x", "README.md": b"x"},
         "acme/docs": {"README.md": b"x"},
@@ -2313,26 +2317,38 @@ def test_org():
     def osv(url, body=None):
         if body is None:
             vid = url.rsplit("/", 1)[1]
-            return {"id": vid, "database_specific": {"severity": {"C-1": "CRITICAL", "H-1": "HIGH", "M-1": "MODERATE"}[vid]},
+            sevs = {"C-1": "CRITICAL", "H-1": "HIGH", "M-1": "MODERATE", "K-1": "HIGH", "MAL-2026-1": "CRITICAL"}
+            aliases = {"K-1": ["CVE-2026-99999"]}.get(vid, [])
+            return {"id": vid, "aliases": aliases, "database_specific": {"severity": sevs[vid]},
                     "affected": [{"package": {"name": "x"}, "ranges": [{"events": [{"fixed": "99.0.0"}]}]}]}
         sent.extend(q["package"]["name"] for q in body["queries"])
-        ids = {"next": ["C-1"], "vite": ["H-1"], "left": ["C-1"], "medium": ["M-1"]}
+        ids = {"next": ["C-1"], "vite": ["H-1"], "left": ["C-1"], "medium": ["M-1"], "kevpkg": ["K-1"], "malpkg": ["MAL-2026-1"]}
         return {"results": [{"vulns": [{"id": i} for i in ids.get(q["package"]["name"], [])]} for q in body["queries"]]}
     saved = (set(si.FOUND_LOCKFILES), dict(si.FOUND_MCP))
-    rows, code = si.org_rows("acme", get, osv)
+    rows, code = si.org_rows("acme", get, osv, kev={"CVE-2026-99999"})
     assert (set(si.FOUND_LOCKFILES), dict(si.FOUND_MCP)) == saved  # global scan state untouched
     repo = {r[1].removeprefix("github.com/"): r for r in rows if r[0] == si.ORG_ITEM}
     assert "blindpkg" not in sent  # its .npmrc couldn't be read: every npm name of that repo stays here
-    assert set(repo) == {"acme/web", "acme/api", "acme/copy", "acme/tools", "acme/gradle", "acme/docs", "acme/huge", "acme/empty", "acme/broken", "acme/blind"}, repo
+    assert set(repo) == {"acme/web", "acme/api", "acme/copy", "acme/soon", "acme/kev", "acme/devkev", "acme/mal", "acme/tools",
+                         "acme/gradle", "acme/docs", "acme/huge", "acme/empty", "acme/broken", "acme/blind"}, repo
     got = {k: v[2] for k, v in repo.items()}
-    assert got == {"acme/web": "Now", "acme/api": "Now", "acme/copy": "Now", "acme/tools": "Later", "acme/gradle": "No pinned versions",
-                   "acme/docs": "Nothing to check", "acme/huge": "In good shape", "acme/empty": "Nothing to check", "acme/broken": "Unknown",
-                   "acme/blind": "In good shape"}, got
+    assert got == {"acme/web": "Now", "acme/api": "Now", "acme/copy": "Now", "acme/soon": "Soon", "acme/kev": "Now",
+                   "acme/devkev": "Soon", "acme/mal": "Now", "acme/tools": "Later", "acme/gradle": "No pinned versions",
+                   "acme/docs": "Nothing to check", "acme/huge": "In good shape", "acme/empty": "Nothing to check",
+                   "acme/broken": "Unknown", "acme/blind": "In good shape"}, got
     web = [r for r in rows if r[1].startswith("github.com/acme/web")]
     osvr = {r[2]: r for r in web if r[0] == si.OSV_ITEM}
-    assert osvr["npm next 16.1.7"][3] == "AFFECTED"  # critical, ships
+    assert osvr["npm next 16.1.7"][3] == "REVIEW"  # unexploited critical in shipped code -> REVIEW (Soon on its own)
     assert osvr["npm vite 8.3.5"][3] == "REVIEW" and osvr["npm vite 8.3.5"][4].startswith("build and test only")  # high, dev only
-    assert osvr["npm left 1.0.0"][3] == "AFFECTED"  # dev in one file, ships in another: ships
+    assert osvr["npm left 1.0.0"][3] == "REVIEW" and not osvr["npm left 1.0.0"][4].startswith("build and test only")  # dev in one file, ships in another: ships
+    kevr = [r for r in rows if r[1] == "github.com/acme/kev" and r[0] == si.OSV_ITEM][0]
+    assert kevr[3] == "AFFECTED" and "CISA KEV" in kevr[4], kevr
+    assert "1 exploited in shipped code" in repo["acme/kev"][4], repo["acme/kev"]
+    devkevr = [r for r in rows if r[1] == "github.com/acme/devkev" and r[0] == si.OSV_ITEM][0]
+    assert devkevr[3] == "REVIEW" and devkevr[4].startswith("build and test only"), devkevr
+    malr = [r for r in rows if r[1] == "github.com/acme/mal" and r[0] == si.OSV_ITEM][0]
+    assert malr[3] == "AFFECTED" and "(malicious)" in malr[4], malr
+    assert "1 malicious" in repo["acme/mal"][4], repo["acme/mal"]
     assert "npm evil 1.0.0" not in osvr and "evil" not in sent  # node_modules copies aren't read
     assert any(r[0] == "Vite dev server" and r[3] == "AFFECTED" for r in web), web  # the signed list (exploited) on the lockfile
     assert any(r[0] == si.AGENT_FEED["name"] and r[3] == "AFFECTED" and "dev-mcp" in r[2] for r in web), web  # pinned server in the feed
@@ -2348,7 +2364,7 @@ def test_org():
     # the table never prints control characters from a repo's paths; the token never shows
     out, real = io.StringIO(), sys.stdout
     os.environ["GH_TOKEN"] = "ghp_SECRETTOKEN"
-    real_rows, si.org_rows = si.org_rows, lambda org, get, include_archived=False: (rows, code)
+    real_rows, si.org_rows = si.org_rows, lambda org, get, include_archived=False, offline=False: (rows, code)
     sys.stdout = out
     try:
         with tempfile.TemporaryDirectory() as d:
@@ -2417,6 +2433,18 @@ def test_org():
     assert si.resolved_private("/a/package-lock.json", lockp) == {"internal-lib", "@x/y"}
     assert si.resolved_private("/a/package-lock.json", b'{"packages":{"node_modules/z":{"version":"1.0.0","resolved":"https://git.corp.example/z.tgz"}}}') == {"*"}
     assert si.resolved_private("/a/yarn.lock", b'internal@^1:\n  version "1.0.0"\n  resolved "https://npm.corp.example/internal/-/internal-1.0.0.tgz#abc"\n') == {"internal"}
+    # if CISA KEV can't be loaded, an org with no AFFECTED rows still reports UNKNOWN and exits 3
+    real_kev, si.kev_ids = si.kev_ids, lambda offline=False: None
+    try:
+        only = lambda p, cap=si.ORG_FILE_CAP, raw=False: (
+            {"login": "o"} if p == "orgs/o" else
+            ([{"full_name": "o/a", "default_branch": "main"}] if p.endswith("page=1") else []) if p.startswith("orgs/o/repos") else
+            {"tree": [{"type": "blob", "path": "package-lock.json", "sha": "s1"}]} if "/git/trees/" in p else
+            lock([("next", "16.1.7", False)]))
+        krows, kcode = si.org_rows("o", only, osv)
+        assert kcode == 3 and any(r[0] == "CISA exploited list" and r[3] == "UNKNOWN" for r in krows), (kcode, krows)
+    finally:
+        si.kev_ids = real_kev
 
 
 def test_exposure_link():
