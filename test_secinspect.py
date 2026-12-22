@@ -1807,7 +1807,9 @@ def test_pq_tls_and_skill_check():
     assert got["3.5.9"][0][2:4] == ("OpenSSL 3.5.9", "OK")
     assert [got[o][0][2:4] for o in ("OpenSSL 3.0.11 19 Sep 2023", "OpenSSL 1.1.1k  25 Mar 2021", "LibreSSL 2.8.3")] == [
         ("OpenSSL 3.0.11", "REVIEW"), ("OpenSSL 1.1.1", "REVIEW"), ("LibreSSL 2.8.3", "REVIEW")], got
-    assert got["LibreSSL 4.1.0"] == got[""] == got["python3: posix_spawn: failed"] == []  # not judged, no guess
+    assert got["LibreSSL 4.1.0"][0][2:4] == ("LibreSSL 4.1.0", "REVIEW")
+    assert si.pq_tls_row("/x/python3", "LibreSSL 4.3.0")[0][2:4] == ("LibreSSL 4.3.0", "OK")
+    assert got[""] == got["python3: posix_spawn: failed"] == []  # not judged, no guess
     assert "nvm install" in fix_for(si.PQ_TLS, "/home/u/.nvm/versions/node/v20.1.0/bin/node")[1]
     assert "pyenv" in fix_for(si.PQ_TLS, "/usr/local/Cellar/python@3.9/3.9.6/bin/python3.9")[1]
 
@@ -2643,6 +2645,61 @@ def test_json_schema_v2():
         assert not out[0][4].startswith("NEW: "), out
 
 
+def test_pq_extended():
+    import secinspect as si
+    # 1. pq-curl
+    curls = si.pq_curl_rows(read=lambda b, *a: {"/a/curl": "curl 8.23.0 OpenSSL/3.5.1", "/b/curl": "curl 8.7.1 LibreSSL/3.3.6"}[b],
+                            paths=["/a/curl", "/b/curl"])
+    assert [(r[1], r[2], r[3]) for r in curls] == [("/a/curl", "OpenSSL 3.5.1", "OK"), ("/b/curl", "LibreSSL 3.3.6", "REVIEW")], curls
+    # 2. pq-sshd
+    with tempfile.TemporaryDirectory() as d:
+        cfg = os.path.join(d, "sshd_config")
+        open(cfg, "w").write("# default\n")
+        assert si.pq_sshd_rows(read=lambda *a: "OpenSSH_8.9p1", sshd_config=cfg)[0][3] == "REVIEW"
+        assert si.pq_sshd_rows(read=lambda *a: "OpenSSH_9.9p1", sshd_config=cfg)[0][3] == "OK"
+        open(cfg, "w").write("KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256\n")
+        assert si.pq_sshd_rows(read=lambda *a: "OpenSSH_9.9p1", sshd_config=cfg)[0][3] == "REVIEW"
+        open(cfg, "w").write("KexAlgorithms ^mlkem768x25519-sha256\n")
+        assert si.pq_sshd_rows(read=lambda *a: "OpenSSH_9.9p1", sshd_config=cfg)[0][3] == "OK"
+        open(cfg, "w").write("KexAlgorithms -mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com\n")
+        assert si.pq_sshd_rows(read=lambda *a: "OpenSSH_9.9p1", sshd_config=cfg)[0][3] == "REVIEW"
+        # 3. pq-system-openssl
+        cnf = os.path.join(d, "openssl.cnf")
+        open(cnf, "w").write("# comment\nGroups = X25519:P-256\n")
+        srows, sver = si.pq_system_openssl_rows(read=lambda *a: "OpenSSL 3.0.13 30 Jan 2024", cnf_paths=(cnf,))
+        assert sver == "3.0.13" and len(srows) == 2 and srows[0][3] == "REVIEW" and srows[1][1] == f"{cnf}:2", srows
+        open(cnf, "w").write("Groups = X25519MLKEM768:X25519\n")
+        srows2, _ = si.pq_system_openssl_rows(read=lambda *a: "OpenSSL 3.5.0", cnf_paths=(cnf,))
+        assert len(srows2) == 1 and srows2[0][3] == "OK", srows2
+        # 4. pq-server-tls (nginx + apache)
+        ng = os.path.join(d, "nginx.conf")
+        ap = os.path.join(d, "ssl.conf")
+        open(ng, "w").write("server {\n  ssl_ecdh_curve secp384r1:prime256v1;\n}\n")
+        open(ap, "w").write("SSLOpenSSLConfCmd Groups X25519:P-256\n")
+        # nginx same OpenSSL as system -> no duplicate nginx library row
+        trows = si.pq_server_tls_rows(read=lambda *a: "built with OpenSSL 3.0.13", sys_openssl="3.0.13", nginx_globs=(ng,), apache_globs=(ap,))
+        assert len(trows) == 2 and trows[0][1] == f"{ng}:2" and trows[1][1] == f"{ap}:1", trows
+        # nginx different OpenSSL -> emits nginx library row too
+        trows2 = si.pq_server_tls_rows(read=lambda *a: "running with OpenSSL 3.5.1", sys_openssl="3.0.13", nginx_globs=(), apache_globs=())
+        assert len(trows2) == 1 and trows2[0][1] == "nginx" and trows2[0][3] == "OK", trows2
+        # 5. pq-go
+        pad = b"\x00" * 70_000
+        g23, g24, gdis, gnontls = [os.path.join(d, n) for n in ("g23", "g24", "gdis", "gnontls")]
+        open(g23, "wb").write(si.GO_BUILDINF + b"go1.23.4\x00crypto/tls" + pad)
+        open(g24, "wb").write(si.GO_BUILDINF + b"go1.24.1\x00crypto/tls" + pad)
+        open(gdis, "wb").write(si.GO_BUILDINF + b"go1.24.1\x00crypto/tls\x00tlsmlkem=0" + pad)
+        open(gnontls, "wb").write(si.GO_BUILDINF + b"go1.23.4\x00fmt" + pad)
+        grows = si.pq_go_rows([g23, g24, gdis, gnontls])
+        assert [(os.path.basename(r[1]), r[2], r[3]) for r in grows] == [
+            ("g23", "go1.23.4", "REVIEW"), ("g24", "go1.24.1", "OK"), ("gdis", "go1.24.1 (tlsmlkem=0)", "REVIEW")], grows
+        # 6. pq-summary in JSON and HTML
+        doc = si.json_report(curls + grows, root=d, machine="m", agents=[])
+        assert doc["post_quantum"] == {"ready": 2, "needs_work": 3, "total": 5}, doc["post_quantum"]
+        hp = os.path.join(d, "r.html")
+        si.html_report(curls + grows, hp)
+        assert "Post-quantum readiness: <b>2 of 5</b> ready, 3 to review." in open(hp).read()
+
+
 if __name__ == "__main__":
     test_fix()
     test_agent_update()
@@ -2697,4 +2754,5 @@ if __name__ == "__main__":
     test_skills_sh_and_agent_guards()
     test_blast_radius()
     test_json_schema_v2()
+    test_pq_extended()
     print("ok")

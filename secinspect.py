@@ -3549,14 +3549,178 @@ PQ_TLS_CMD = {"node": ("-p", "process.versions.openssl"), "python3": ("-c", "imp
 
 
 def pq_tls_row(path, out):
-    m = re.search(r"^(?:OpenSSL )?(\d+\.\d+\.\d+)", out.strip()) or re.match(r"LibreSSL ([0-3]\.\d+\.\d+)", out.strip())
+    m = re.search(r"^(?:OpenSSL )?(\d+\.\d+\.\d+)", out.strip()) or re.match(r"LibreSSL (\d+\.\d+\.\d+)", out.strip())
     if not m:  # couldn't run it, or a library we don't judge
         return []
-    lib = ("LibreSSL " if out.startswith("LibreSSL") else "OpenSSL ") + m[1]
-    ok = lib.startswith("OpenSSL") and nums(m[1]) >= (3, 5)
+    is_libre = out.strip().startswith("LibreSSL")
+    lib = ("LibreSSL " if is_libre else "OpenSSL ") + m[1]
+    ok = (nums(m[1]) >= (4, 3)) if is_libre else (nums(m[1]) >= (3, 5))
     return [(PQ_TLS, path, lib, "OK" if ok else "REVIEW", "" if ok else
-             "can't offer post-quantum key exchange (needs OpenSSL 3.5+), so its connections use classical X25519 even to servers "
-             "that support ML-KEM, and recorded traffic could be decrypted later")]
+             "can't offer post-quantum key exchange (needs OpenSSL 3.5+ or LibreSSL 4.3+), so its connections use classical "
+             "X25519 even to servers that support ML-KEM, and recorded traffic could be decrypted later")]
+
+
+def pq_curl_rows(read=run, paths=None):
+    rows = []
+    for b in (paths if paths is not None else binaries("curl", "/opt/homebrew/opt/curl/bin/curl", "/usr/local/opt/curl/bin/curl", "/usr/bin/curl")):
+        out = read(b, "-V")
+        if m := re.search(r"\b(OpenSSL|LibreSSL)/(\d+\.\d+\.\d+)", out):
+            rows += pq_tls_row(b, f"{m[1]} {m[2]}")
+    return rows
+
+
+def pq_sshd_rows(read=run, sshd_config="/etc/ssh/sshd_config"):
+    if not os.path.exists(sshd_config):
+        return []
+    ver_out = read("sshd", "-V") or read("/usr/sbin/sshd", "-V") or read("ssh", "-V")
+    m = re.search(r"OpenSSH_(\d+)\.(\d+)", ver_out)
+    if not m:
+        return []
+    v = (int(m[1]), int(m[2]))
+    if v < (9, 0):
+        return [(SSH_KEX, sshd_config, f"OpenSSH {v[0]}.{v[1]}", "REVIEW",
+                 "OpenSSH server before 9.0 has no post-quantum key exchange; upgrade to 9.0+ (9.9+ for ML-KEM)")]
+    conf, _ = sshd_settings(sshd_config)
+    kex = conf.get("kexalgorithms", "")
+    if not kex or kex.startswith(("^", "+")):
+        return [(SSH_KEX, sshd_config, f"OpenSSH {v[0]}.{v[1]}", "OK", "")]
+    if kex.startswith("-"):
+        removed = kex[1:].lower()
+        if "mlkem" in removed and "sntrup" in removed:
+            return [(SSH_KEX, sshd_config, kex, "REVIEW", "sshd KexAlgorithms removes both ML-KEM and sntrup761 post-quantum methods")]
+        return [(SSH_KEX, sshd_config, f"OpenSSH {v[0]}.{v[1]}", "OK", "")]
+    if any(t in kex.lower() for t in ("mlkem", "sntrup")):
+        return [(SSH_KEX, sshd_config, kex.split(",")[0], "OK", "")]
+    return [(SSH_KEX, sshd_config, kex.split(",")[0], "REVIEW",
+             "sshd KexAlgorithms replaces the default list without mlkem768 or sntrup761; add a post-quantum method")]
+
+
+def pq_system_openssl_rows(read=run, cnf_paths=("/etc/ssl/openssl.cnf", "/etc/pki/tls/openssl.cnf", "/etc/crypto-policies/back-ends/opensslcnf.config")):
+    rows, sys_ver = [], ""
+    out = read("openssl", "version")
+    if m := re.search(r"OpenSSL (\d+\.\d+\.\d+)", out):
+        sys_ver = m[1]
+        if nums(sys_ver) < (3, 5):
+            rows.append((PQ_TLS, "system libssl", f"OpenSSL {sys_ver}", "REVIEW",
+                         "system OpenSSL is older than 3.5, so programs linked to it can't offer ML-KEM by default"))
+        else:
+            rows.append((PQ_TLS, "system libssl", f"OpenSSL {sys_ver}", "OK", ""))
+    for p in cnf_paths:
+        if not os.path.isfile(p):
+            continue
+        try:
+            lines = open(p, errors="replace").read().splitlines()
+        except OSError:
+            continue
+        for idx, ln in enumerate(lines, 1):
+            code = ln.split("#", 1)[0].strip()
+            if m := re.match(r"(?i)^Groups\s*=\s*(.+)$", code):
+                val = m[1].strip()
+                first = val.split(":")[0].strip()
+                if "mlkem" not in first.lower():
+                    rows.append((PQ_TLS, f"{p}:{idx}", f"Groups = {val[:40]}", "REVIEW",
+                                 "OpenSSL Groups doesn't put ML-KEM first, so TLS falls back to classical key exchange"))
+    return rows, sys_ver
+
+
+def pq_server_tls_rows(read=run, sys_openssl="",
+                       nginx_globs=("/etc/nginx/nginx.conf", "/etc/nginx/conf.d/*.conf", "/etc/nginx/sites-enabled/*"),
+                       apache_globs=("/etc/apache2/apache2.conf", "/etc/apache2/mods-enabled/ssl.conf", "/etc/apache2/sites-enabled/*.conf",
+                                     "/etc/httpd/conf/httpd.conf", "/etc/httpd/conf.d/*.conf")):
+    rows = []
+    ng_out = read("nginx", "-V")
+    if m := re.search(r"(?:running|built) with (OpenSSL|LibreSSL) (\d+\.\d+\.\d+)", ng_out):
+        if not (m[1] == "OpenSSL" and m[2] == sys_openssl):
+            rows += pq_tls_row("nginx", f"{m[1]} {m[2]}")
+    for g in nginx_globs:
+        for p in sorted(glob.glob(g)):
+            if not os.path.isfile(p):
+                continue
+            try:
+                lines = open(p, errors="replace").read().splitlines()
+            except OSError:
+                continue
+            for idx, ln in enumerate(lines, 1):
+                code = ln.split("#", 1)[0]
+                if m := re.search(r"\bssl_ecdh_curve\s+([^;]+);", code):
+                    val = m[1].strip()
+                    if "mlkem" not in val.split(":")[0].lower():
+                        rows.append((PQ_TLS, f"{p}:{idx}", f"ssl_ecdh_curve {val[:40]}", "REVIEW",
+                                     "nginx ssl_ecdh_curve doesn't put X25519MLKEM768 first"))
+    for g in apache_globs:
+        for p in sorted(glob.glob(g)):
+            if not os.path.isfile(p):
+                continue
+            try:
+                lines = open(p, errors="replace").read().splitlines()
+            except OSError:
+                continue
+            for idx, ln in enumerate(lines, 1):
+                code = ln.split("#", 1)[0]
+                if m := re.search(r"(?i)\bSSLOpenSSLConfCmd\s+(?:Groups|Curves)\s+([^\s#]+)", code):
+                    val = m[1].strip().strip("\"'")
+                    if "mlkem" not in val.split(":")[0].lower():
+                        rows.append((PQ_TLS, f"{p}:{idx}", f"SSLOpenSSLConfCmd {val[:40]}", "REVIEW",
+                                     "Apache TLS group list doesn't put X25519MLKEM768 first"))
+    return rows
+
+
+GO_BUILDINF = b"\xff Go buildinf:"
+
+
+def pq_go_rows(paths=None):
+    """Go programs on PATH that link crypto/tls: Go 1.24+ enables X25519MLKEM768 unless tlsmlkem=0."""
+    rows, seen = [], set()
+    if paths is None:
+        dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and os.path.isdir(d)]
+        cands = []
+        for d in dict.fromkeys(dirs):
+            try:
+                for fn in os.listdir(d):
+                    p = os.path.join(d, fn)
+                    if os.path.isfile(p) and os.access(p, os.X_OK):
+                        rp = os.path.realpath(p)
+                        if rp not in seen:
+                            seen.add(rp)
+                            cands.append(rp)
+            except OSError:
+                continue
+    else:
+        cands = list(paths)
+    for p in cands:
+        try:
+            sz = os.path.getsize(p)
+            if sz < 64_000 or sz > 80_000_000:
+                continue
+            with open(p, "rb") as fh:
+                head = fh.read(256_000)
+                if GO_BUILDINF not in head:
+                    continue
+                data = head + fh.read(80_000_000)
+        except OSError:
+            continue
+        if b"crypto/tls" not in data:
+            continue
+        m = re.search(rb"go1\.(\d+)(?:\.(\d+))?", data[data.find(GO_BUILDINF):data.find(GO_BUILDINF) + 4096]) or re.search(rb"\bgo1\.(\d+)\.(\d+)\b", data)
+        if not m:
+            continue
+        minor, patch = int(m[1]), int(m[2] or 0)
+        ver_str = f"go1.{minor}.{patch}" if m[2] is not None else f"go1.{minor}"
+        disabled = bool(re.search(rb"tls(?:mlkem|kyber)=0", data))
+        if minor < 24:
+            rows.append((PQ_TLS, p, ver_str, "REVIEW", "built with Go < 1.24 (crypto/tls has no ML-KEM by default; rebuild with Go 1.24+)"))
+        elif disabled:
+            rows.append((PQ_TLS, p, f"{ver_str} (tlsmlkem=0)", "REVIEW", "built with tlsmlkem=0, which disables post-quantum TLS"))
+        else:
+            rows.append((PQ_TLS, p, ver_str, "OK", ""))
+    return rows
+
+
+def pq_summary(rows):
+    pq = [r for r in rows if r[0] in (PQ_TLS, SSH_KEX)]
+    ready = sum(r[3] == "OK" for r in pq)
+    needs = sum(r[3] in ("REVIEW", "AFFECTED") for r in pq)
+    return {"ready": ready, "needs_work": needs, "total": ready + needs}
 
 
 def check_pq_tls(read=run):
@@ -3565,6 +3729,10 @@ def check_pq_tls(read=run):
         if adv.get("binary") in PQ_TLS_CMD:
             for b in binaries(adv["binary"], *adv.get("globs", []), *(APPLE_PY if adv["binary"] == "python3" else [])):
                 rows += pq_tls_row(b, read(b, *PQ_TLS_CMD[adv["binary"]]))
+    rows += pq_curl_rows(read) + pq_go_rows()
+    if sys.platform.startswith("linux"):
+        sys_rows, sys_ver = pq_system_openssl_rows(read)
+        rows += sys_rows + pq_server_tls_rows(read, sys_openssl=sys_ver) + pq_sshd_rows(read)
     return rows
 
 
@@ -3878,6 +4046,9 @@ def json_report(rows, root="", machine=None, agents=None, org=None, repos=None):
         doc["machine"] = machine if machine is not None else platform.node()
         doc["root"] = root
     doc["findings"] = records
+    pq = pq_summary(rows)
+    if pq["total"]:
+        doc["post_quantum"] = pq
     if agents is not None:
         doc["agents"] = agents
     return doc
@@ -3910,7 +4081,10 @@ def org_main(args):
 def html_report(rows, path, subject=None):
     e = html.escape
     cls = lambda s: s.replace(" ", "")
-    counts = "".join(f'<div class="stat {cls(s)}"><b>{sum(r[3] == s for r in rows)}</b>{s.lower()}</div>' for s in STATUSES)
+    pq = pq_summary(rows)
+    pq_html = (f'<p class="sub">Post-quantum readiness: <b>{pq["ready"]} of {pq["total"]}</b> ready'
+               + (f', {pq["needs_work"]} to review' if pq["needs_work"] else '') + '.</p>') if pq["total"] and not subject else ""
+    counts = "".join(f'<div class="stat {cls(s)}"><b>{sum(r[3] == s for r in rows)}</b>{s.lower()}</div>' for s in STATUSES) + pq_html
 
     # Fix plan: one card per distinct job, affected first
     plan = [] if subject else fix_plan(rows)  # an org's fixes happen in its repos, not with this machine's commands
@@ -4857,6 +5031,9 @@ def main(argv):
     widths = [max(len(str(r[i])) for r in shown(rows)) for i in range(4)]
     for r in shown(rows):
         print("  ".join(str(c).ljust(w) for c, w in zip(r, widths)), r[4])
+    pq = pq_summary(rows)
+    if pq["total"]:
+        print(f"\nPost-quantum: {pq['ready']} of {pq['total']} ready, {pq['needs_work']} to review", file=sys.stderr)
     inventory = agent_inventory(rows, os.path.join(roots[0], ".no-home") if args.files_only else HOME) if args.agents or args.json else []
     if args.agents:
         print("\n" + "\n".join(inventory_table(inventory)))
