@@ -157,13 +157,15 @@ skill folder, `npm i -g`, `uv tool install`, or `uvx` of something named like an
 edit its own MCP config, settings, hooks or a `SKILL.md` directly via write/edit tools, it blocks known malicious
 payloads or MCP servers and asks you before any other change (`--install` prints ready-to-paste snippets for all three):
 
-| Result | What Claude Code does |
+| Result | What the agent does |
 |---|---|
-| On the advisory list (malicious or vulnerable) | the command is blocked, and you see why |
-| An install script beside a risky finding, a skill ClawHub's scanner calls malicious, an unpinned release or skill change less than 7 days old, or a `sudo` / `env` with options it can't read | Claude Code asks you |
+| On the advisory list (malicious or vulnerable), known malicious payload, credential file combined with a network transfer ("lethal trifecta"), capture/exfiltration endpoint (`webhook.site`, `oast.pro`, Telegram/Discord webhooks), or obfuscated/LOLBin execution (`base64 -d \| sh`, `mshta`, `certutil -urlcache`, `rundll32 javascript:`, `powershell -enc`) | the command is blocked, and you see why |
+| Remote download piped into a shell (`curl \| sh`, `irm \| iex`), direct shell read of local credential stores (`~/.ssh/id_*`, `~/.aws/credentials`, `~/.kube/config`, `~/.docker/config.json`, `~/.pypirc`, `~/.netrc`, `gh` `hosts.yml`, macOS Keychain `security find-*-password`), persistence tampering (`LaunchAgents`, `crontab`, `systemctl enable`, `>> ~/.zshrc`, `authorized_keys`, `schtasks /create`, `CurrentVersion\Run`), an install script beside a risky finding, a skill ClawHub's scanner calls malicious, an unpinned release or skill change less than 7 days old, or a `sudo` / `env` with options it can't read | the agent asks you to confirm |
 | Anything else flagged | a message with the `--mcp` / `--skill` line to see the files; the command runs |
 | Couldn't check (private registry, offline, 20 seconds up) | a message saying so; the command runs |
-| Nothing found, or not an install | nothing |
+| Nothing found, or benign command | nothing |
+
+Every non-trivial decision (`deny`, `ask`, or `note`) is appended to the tamper-evident, hash-chained audit log (`~/.local/state/amiaffected/audit.jsonl`, configurable via `--audit-log`, verifiable any time with `--verify-log`). Benign commands are not logged, and raw secret values are never written.
 
 `--install` prints the settings snippet with the installed path. Add it to `~/.claude/settings.json`, merged into any
 `hooks` you already have:
