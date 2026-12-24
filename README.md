@@ -146,14 +146,16 @@ so. It exits 1 if anything is flagged (a hold included), 3 if it couldn't check,
 What to know: it checks the package itself, not its dependencies (the row says how many there are). The package name goes
 to npmjs.org or pypi.org; nothing else leaves the machine. A clean result means nothing obvious, not safe.
 
-## Guard what Claude Code installs (`--hook`)
+## Guard what your coding agent installs (`--hook`)
 
-`--hook` runs as a Claude Code `PreToolUse` hook on `Bash`, `Write`, `Edit` and `MultiEdit`. When the agent is about to
-run `claude mcp add`, `claude mcp add-json`, `codex mcp add`, `npx skills add` (or `bunx` / `pnpm dlx` / `skills add`),
-`npx claude-code-templates --skill`, `npm i -g`, `uv tool install` or `uvx` of something named like an MCP server, it
-checks the package (with `--mcp`) or the skill (with `--skill`) first. When the agent tries to edit its own MCP config,
-settings, hooks or a `SKILL.md` directly via `Write` / `Edit` / `MultiEdit`, it blocks known malicious payloads or MCP
-servers and asks you before any other change:
+`--hook` auto-detects and supports **Claude Code** (`PreToolUse` on `Bash|Write|Edit|MultiEdit`), **Cursor**
+(`beforeShellExecution`), and **Gemini CLI** (`BeforeTool` on `run_shell_command|write_file|replace`). When an agent
+is about to run `claude mcp add`, `claude mcp add-json`, `codex mcp add`, `npx skills add` (or `bunx` / `pnpm dlx` /
+`skills add`), `npx claude-code-templates --skill`, `clawhub install`, `npx @smithery/cli install`, `git clone` into a
+skill folder, `npm i -g`, `uv tool install`, or `uvx` of something named like an MCP server, it checks the package (with
+`--mcp`), skill (with `--skill`), or ClawHub slug against the signed list first. When Claude Code or Gemini CLI tries to
+edit its own MCP config, settings, hooks or a `SKILL.md` directly via write/edit tools, it blocks known malicious
+payloads or MCP servers and asks you before any other change (`--install` prints ready-to-paste snippets for all three):
 
 | Result | What Claude Code does |
 |---|---|
