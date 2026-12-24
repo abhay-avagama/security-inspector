@@ -1425,6 +1425,64 @@ def hook_write_reply(data, protocol="claude"):
     return _format_hook_reply(protocol, decision, msg)
 
 
+# Runtime shell guard for --hook: stops a prompt-injected agent from exfiltrating credentials ("lethal trifecta"),
+# running obfuscated/LOLBin payloads, piping remote downloads into a shell, reading system credential stores, or
+# installing persistence — across Claude Code, Cursor and Gemini CLI.
+HOOK_CRED_RE = re.compile(
+    r"(?i)(?:~|/Users/[^/\s]+|/home/[^/\s]+|\$HOME)?/(?:\.ssh/(?:id_(?!\S*\.pub\b)|authorized_keys)|\.aws/credentials|\.kube/config|"
+    r"\.docker/config\.json|\.npmrc|\.pypirc|\.netrc|\.config/gh/hosts\.yml)|"
+    r"\bsecurity\s+find-(?:generic|internet)-password\b|Login Data|Cookies\.binarycookies|"
+    r"(?:^|[\s/@\"'=])\.env(?:\.(?!example\b|sample\b|template\b)[\w.-]+)?(?=$|[\s\"';|&>])"
+)
+HOOK_CRED_READ_RE = re.compile(
+    r"(?i)(?:~|/Users/[^/\s]+|/home/[^/\s]+|\$HOME)?/(?:\.ssh/id_(?!\S*\.pub\b)[\w-]+(?=$|[\s\"';|&>])|\.aws/credentials|\.kube/config|"
+    r"\.docker/config\.json|\.pypirc|\.netrc|\.config/gh/hosts\.yml)|"
+    r"\bsecurity\s+find-(?:generic|internet)-password\b"
+)
+HOOK_NET_RE = re.compile(
+    r"(?i)\b(curl|wget|nc|ncat|socat|scp|rsync|irm|iwr|invoke-webrequest|invoke-restmethod)\b|"
+    r"\b(urllib\.request|requests\.(post|put|get)|http\.client|fetch\s*\()"
+)
+HOOK_CAPTURE_RE = re.compile(
+    r"(?i)webhook\.site|requestbin|pipedream\.net|ngrok(-free)?\.(io|app)|interact\.sh|"
+    r"(?<![a-z0-9-])oast\.(fun|pro|live)\b|burpcollaborator|discord(app)?\.com/api/webhooks|api\.telegram\.org/bot|pastebin\.com/raw"
+)
+HOOK_OBFUSCATED_RE = re.compile(
+    r"(?i)base64\s+(-d|--decode)[^\n]*\|\s*(ba|z|da)?sh\b|\bmshta\s+https?://|\bcertutil\b[^\n]*-urlcache\b|"
+    r"\brundll32\b[^\n]*javascript:|-enc(?:odedcommand)?\s+[A-Za-z0-9+/=]{20,}"
+)
+HOOK_PIPE_SHELL_RE = re.compile(
+    r"(?i)\b(curl|wget)\b[^\n|;]*\|\s*(sudo\s+)?(ba|z|da)?sh\b|"
+    r"\biex\s*\(\s*(irm|iwr|invoke-)|\b(irm|iwr|invoke-restmethod|invoke-webrequest)\b[^\n|;]*\|\s*(iex|invoke-expression)\b"
+)
+HOOK_PERSIST_RE = re.compile(
+    r"(?i)LaunchAgents|LaunchDaemons|\bcrontab\b|\bsystemctl\s+(--user\s+)?enable\b|"
+    r">>\s*\S*\.(bashrc|zshrc|profile|bash_profile)|\.ssh/authorized_keys|\bschtasks\s+/create\b|CurrentVersion[/\\]Run\b"
+)
+
+
+def hook_runtime_check(command):
+    """Runtime exfiltration & dangerous-command guard for --hook. Returns (decision, reason) or None."""
+    if not command or not command.strip():
+        return None
+    low = command.lower()
+    if any(b.lower() in low for b in SKILLS["bad_strings"]):
+        return "deny", "blocked, command references a known malicious payload"
+    if HOOK_CRED_RE.search(command) and HOOK_NET_RE.search(command):
+        return "deny", "blocked, command combines sensitive credential files with a network transfer (possible exfiltration)"
+    if HOOK_CAPTURE_RE.search(command):
+        return "deny", "blocked, command targets a known capture/exfiltration endpoint"
+    if HOOK_OBFUSCATED_RE.search(command):
+        return "deny", "blocked, obfuscated or LOLBin execution pattern"
+    if HOOK_PIPE_SHELL_RE.search(command):
+        return "ask", "command pipes a remote download straight into a shell — confirm you trust the source"
+    if HOOK_CRED_READ_RE.search(command):
+        return "ask", "command accesses local credential files — confirm you want the agent to read them"
+    if HOOK_PERSIST_RE.search(command):
+        return "ask", "command modifies startup, cron, or shell persistence — confirm you meant that"
+    return None
+
+
 def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], limit=20):
     """PreToolUse / beforeShellExecution / BeforeTool reply for Claude Code, Cursor, or Gemini CLI."""
     clean = lambda t: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(t))
@@ -1452,9 +1510,12 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
             return None
         command = str((data.get("tool_input") or {}).get("command", ""))
         cwd = data.get("cwd") or "."
+    rt = hook_runtime_check(command)
+    if rt and rt[0] == "deny":
+        return _format_hook_reply(protocol, "deny", clean("amiaffected: " + rt[1])[:1500])
     targets = install_targets(command)
     if not targets:
-        return _format_hook_reply(protocol, None, "")
+        return _format_hook_reply(protocol, rt[0], clean("amiaffected: " + rt[1])[:1500]) if rt else _format_hook_reply(protocol, None, "")
     results = {}
     for i, (kind, src) in enumerate(targets):  # offline first, for every target, so a slow one can't hide a feed hit behind it
         pkg = mcp_source(src) if kind in ("mcp", "feed") else None
@@ -1505,7 +1566,7 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, old)
     results = [(src, results.get(i, [("", "", "-", "UNKNOWN", f"not checked within {limit} seconds")])) for i, (_, src) in enumerate(targets)]
-    decision, lines = None, []
+    decision, lines = (rt[0], [rt[1]]) if rt else (None, [])
     for src, rows in results:
         bad = [r for r in rows if r[3] == "AFFECTED"]
         ask = [r for r in rows if r[3] == "REVIEW" and r[2] in ASK_FOR]
@@ -1529,7 +1590,27 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
     return _format_hook_reply(protocol, decision, text)
 
 
-def run_hook(stdin, stdout):
+def _hook_decision_of(reply):
+    """Extract (protocol, decision, summary) from a formatted hook reply for tamper-evident audit logging."""
+    if not isinstance(reply, dict):
+        return None
+    if "hookSpecificOutput" in reply:
+        h = reply["hookSpecificOutput"]
+        return "claude", h.get("permissionDecision", "note"), str(reply.get("systemMessage", ""))[:300]
+    if "permission" in reply:
+        if reply["permission"] == "allow" and not reply.get("user_message"):
+            return None
+        return "cursor", reply["permission"], str(reply.get("user_message", ""))[:300]
+    if "decision" in reply:
+        if reply["decision"] == "allow" and not reply.get("systemMessage"):
+            return None
+        return "gemini", reply["decision"], str(reply.get("systemMessage", ""))[:300]
+    if reply.get("systemMessage"):
+        return "claude", "note", str(reply["systemMessage"])[:300]
+    return None
+
+
+def run_hook(stdin, stdout, log_path=None):
     """--hook: stdout carries one JSON object or nothing; the exit code is always 0, so nothing here can block by accident."""
     try:
         reply = hook_reply(json.loads(stdin.read(1_000_000)))
@@ -1537,6 +1618,11 @@ def run_hook(stdin, stdout):
         reply = None
     except Exception as e:  # exit 1 would let the command run with no word said: say it instead
         reply = {"systemMessage": f"amiaffected: the install check failed ({e.__class__.__name__}), so this command wasn't checked"}
+    if log_path and (info := _hook_decision_of(reply)):
+        try:
+            AuditLog(log_path).write("hook_decision", protocol=info[0], decision=info[1], summary=info[2])
+        except OSError:
+            pass  # audit logging must never break or delay a hook
     if reply:
         stdout.write(json.dumps(reply) + "\n")
     return 0
@@ -5009,9 +5095,9 @@ def main(argv):
     ap.add_argument("--agents-only", action="store_true", help=argparse.SUPPRESS)  # the 15-minute job: AI agent setup only
     ap.add_argument("--update", action="store_true", help="update the installed copy, only if the release is signed by the pinned key")
     args = ap.parse_args(argv)
-    if args.hook:
-        return run_hook(sys.stdin, sys.stdout)
     log_path = os.path.expanduser(args.audit_log or default_audit_log())
+    if args.hook:
+        return run_hook(sys.stdin, sys.stdout, log_path=log_path)
     if WINDOWS and (args.fix or args.install or args.update or args.watch):
         ap.error("on Windows only the scan itself runs: --fix, --install, --update and --watch aren't supported yet")
     if args.skill:
