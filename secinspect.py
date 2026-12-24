@@ -1288,6 +1288,7 @@ def install_targets(command, depth=0):
 
 
 SKILLS_VALUE_FLAGS = {"-s", "--skill", "-a", "--agent"}
+SKILL_DEST_RE = re.compile(r"(?:^|/)\.(?:claude|agents|codex|cursor)/skills(?:/|$)|(?:^|/)\.openclaw(?:/|$)|(?:^|/)\.gemini/extensions(?:/|$)")
 
 
 def segment_targets(seg, depth):
@@ -1303,8 +1304,9 @@ def segment_targets(seg, depth):
         prog, rest = "npx", rest[1:]
     if prog in ("npx", "bunx") and rest:
         pkg = next((w for w in rest if not w.startswith("-")), "")
-        if pkg.split("@")[0] in ("claude-code-templates", "skills"):
-            prog, rest = pkg.split("@")[0], rest[rest.index(pkg) + 1:]
+        base_pkg = pkg.split("@")[0] if not pkg.startswith("@") else "@" + pkg[1:].split("@")[0]
+        if base_pkg in ("claude-code-templates", "skills", "clawhub", "@smithery/cli", "smithery"):
+            prog, rest = base_pkg, rest[rest.index(pkg) + 1:]
     c = next((i for i, w in enumerate(rest[:-1]) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w)), None)  # -c, -lc, -ec
     if prog in SHELLS and c is not None and depth < 3:
         found += install_targets(rest[c + 1], depth + 1)
@@ -1330,6 +1332,20 @@ def segment_targets(seg, depth):
         for s in srcs:
             t = f"https://github.com/{s}" if re.fullmatch(r"[\w.-]+/[\w.-]+", s) and not os.path.isdir(s) else s
             found.append(("skill", t) if skill_source(t) or os.path.isdir(t) else ("unknown", shlex.join(seg)))
+    elif prog == "clawhub" and rest[:1] in (["install"], ["add"]):
+        slugs = [w for w in rest[1:] if not w.startswith("-")]
+        found += [("clawhub", s) for s in slugs] if slugs else [("unknown", shlex.join(seg))]
+    elif prog in ("@smithery/cli", "smithery") and rest[:1] == ["install"]:
+        pkgs = [w for i, w in enumerate(rest[1:]) if not w.startswith("-") and not (i and rest[1:][i - 1] in ("--client", "-c", "--config"))]
+        if not pkgs:
+            found.append(("unknown", shlex.join(seg)))
+        for p in pkgs:
+            found.append(("mcp", f"npx -y {p}") if mcp_source(f"npx -y {p}") else ("unknown", shlex.join(seg)))
+    elif prog == "git" and rest[:1] == ["clone"]:
+        words = rest[1:]
+        pos = [w for i, w in enumerate(words) if not w.startswith("-") and not (i and words[i - 1] in ("-b", "--branch", "--depth", "-o", "--origin", "-c", "--config"))]
+        if pos and (any(SKILL_DEST_RE.search(w) for w in pos[1:]) or "skill" in pos[0].lower()):
+            found.append(("skill", pos[0]) if skill_source(pos[0]) else ("unknown", shlex.join(seg)))
     elif prog == "npm" and rest[:1] and rest[0] in ("i", "install", "add") and ({"-g", "--global"} & set(rest)):
         # every package gets the offline feed check; only one named like an MCP server is fetched and scanned
         found += [("mcp" if "mcp" in w.lower() else "feed", w) for w in rest[1:] if not w.startswith("-")]
@@ -1348,19 +1364,43 @@ def segment_targets(seg, depth):
     return found
 
 
-def hook_write_reply(data):
-    """PreToolUse guard for Write/Edit/MultiEdit on agent config, hook, permission or skill files."""
+def _format_hook_reply(protocol, decision, text):
+    """Format hook output for Claude Code (PreToolUse), Cursor (beforeShellExecution), or Gemini CLI (BeforeTool)."""
+    if protocol == "cursor":
+        if not text:
+            return {"permission": "allow"}
+        out = {"permission": decision or "allow", "user_message": text}
+        if decision:
+            out["agent_message"] = text
+        return out
+    if protocol == "gemini":
+        if not text:
+            return {"decision": "allow"}
+        out = {"decision": decision or "allow", "systemMessage": text}
+        if decision:
+            out["reason"] = text
+        return out
+    if not text:
+        return None
+    reply = {"systemMessage": text}
+    if decision:
+        reply["hookSpecificOutput"] = {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": text}
+    return reply
+
+
+def hook_write_reply(data, protocol="claude"):
+    """PreToolUse / BeforeTool guard for file writes/edits on agent config, hook, permission or skill files."""
     clean = lambda t: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(t))
     ti = data.get("tool_input") or {}
-    fp = str(ti.get("file_path") or "")
+    fp = str(ti.get("file_path") or ti.get("path") or "")
     if not fp:
-        return None
+        return _format_hook_reply(protocol, None, "")
     norm = fp.replace("\\", "/")
     base, parent = os.path.basename(norm), os.path.basename(os.path.dirname(norm))
     in_skill = base == "SKILL.md" or any(seg in norm for seg in ("/.claude/skills/", "/.agents/skills/", "/.codex/skills/", "/.cursor/skills/"))
     in_cfg = base in MCP["files"] or base == ".claude.json" or (parent in AGENT_DIRS and base in ("settings.json", "settings.local.json", "config.toml", "hooks.json"))
     if not (in_skill or in_cfg):
-        return None
+        return _format_hook_reply(protocol, None, "")
     text = str(ti.get("content") or ti.get("new_string") or "")
     decision, reason = "ask", f"agent is editing {base} ({fp}) — confirm you want it to change its own MCP servers, hooks, permissions or skills"
     if text:
@@ -1382,22 +1422,39 @@ def hook_write_reply(data):
             if bad:
                 decision, reason = "deny", f"{fp}: blocked, " + "; ".join(r[4].split(";")[0] for r in bad[:2])
     msg = clean("amiaffected: " + reason)[:1500]
-    return {"systemMessage": msg, "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": msg}}
+    return _format_hook_reply(protocol, decision, msg)
 
 
 def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], limit=20):
-    """The PreToolUse reply for one hook input (a dict), or None to stay out of the way."""
+    """PreToolUse / beforeShellExecution / BeforeTool reply for Claude Code, Cursor, or Gemini CLI."""
     clean = lambda t: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(t))
     if not isinstance(data, dict):
         return None
-    if data.get("tool_name") in ("Write", "Edit", "MultiEdit"):
-        return hook_write_reply(data)
-    if data.get("tool_name") != "Bash":
-        return None
-    command = str((data.get("tool_input") or {}).get("command", ""))
+    event = str(data.get("hook_event_name") or "")
+    if event == "beforeShellExecution" or ("command" in data and "tool_name" not in data):
+        protocol = "cursor"
+        command = str(data.get("command") or "")
+        cwd = data.get("currentWorkingDirectory") or (data.get("workspace_roots") or ["."])[0]
+    elif event == "BeforeTool":
+        protocol = "gemini"
+        tn = str(data.get("tool_name") or "")
+        if tn in ("write_file", "replace", "Write", "Edit", "MultiEdit"):
+            return hook_write_reply(data, protocol="gemini")
+        if tn not in ("run_shell_command", "Bash", "shell"):
+            return _format_hook_reply("gemini", None, "")
+        command = str((data.get("tool_input") or {}).get("command", ""))
+        cwd = data.get("cwd") or "."
+    else:
+        protocol = "claude"
+        if data.get("tool_name") in ("Write", "Edit", "MultiEdit"):
+            return hook_write_reply(data, protocol="claude")
+        if data.get("tool_name") != "Bash":
+            return None
+        command = str((data.get("tool_input") or {}).get("command", ""))
+        cwd = data.get("cwd") or "."
     targets = install_targets(command)
     if not targets:
-        return None
+        return _format_hook_reply(protocol, None, "")
     results = {}
     for i, (kind, src) in enumerate(targets):  # offline first, for every target, so a slow one can't hide a feed hit behind it
         pkg = mcp_source(src) if kind in ("mcp", "feed") else None
@@ -1410,7 +1467,18 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
         if pkg and pkg[0] == "PyPI" and i not in results and (m := UV_INDEX_VAR.search(command)):
             results[i] = [(MCP_CHECK, f"PyPI {pkg[1]}", INDEX_FLAG, "REVIEW", f"the command sets {m[0]}, so it may install from a private "
                            "index: its name wasn't sent to pypi.org and the release date wasn't checked; check you meant that index")]
-        if kind == "feed" and i not in results:
+        if kind == "clawhub":
+            slug = src.split("@")[0].strip("/")
+            base_slug = slug.rsplit("/", 1)[-1]
+            ch_match = next((v for v in SKILL_FLAGS.values() if v[1].lower() == slug.lower() or v[1].lower().endswith("/" + base_slug.lower())), None)
+            if base_slug in SKILLS["bad_names"] or any(a.lower() == slug.split("/")[0].lower() for a in SKILLS["bad_authors"]):
+                results[i] = [(SKILLS["name"], src, "known malicious skill", "AFFECTED", "named in Snyk's ToxicSkills research: do not install")]
+            elif ch_match:
+                results[i] = [(SKILLS["name"], src, "ClawHub's scanner: malicious", "REVIEW",
+                               f"ClawScan rates {ch_match[1]} malicious with high confidence: {ch_match[3]}")]
+            else:
+                results[i] = [(SKILLS["name"], src, "-", "UNKNOWN", "ClawHub skills aren't fetched before install; inspect after download")]
+        elif kind == "feed" and i not in results:
             results[i] = []  # not named like an MCP server: the feed check is all it gets
         elif kind == "unknown" and src == "a wrapped command":  # rare, and a bit suspicious: the user decides
             results[i] = [("", "", "a wrapper it can't read", "REVIEW", "a wrapper (sudo, env, ...) hides which program runs, so it wasn't checked")]
@@ -1427,7 +1495,7 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
             if i in results:
                 continue
             try:
-                results[i] = mcp(src, cwd=data.get("cwd") or ".") if kind == "mcp" else skill(src)
+                results[i] = mcp(src, cwd=cwd) if kind == "mcp" else skill(src)
             except Exception as e:  # the hook must never stand in the way because of its own bug; the next target still runs
                 results[i] = [("", "", "-", "UNKNOWN", f"the check failed ({e.__class__.__name__})")]
     except HookTimeout:
@@ -1456,12 +1524,9 @@ def hook_reply(data, mcp=mcp_check_rows, skill=lambda src: skill_rows(src)[0], l
         elif unknown:
             lines.append(f"{src}: not checked, so it goes ahead: {unknown[0][4]}")
     if not lines:
-        return None
+        return _format_hook_reply(protocol, None, "")
     text = clean("amiaffected: " + " | ".join(lines))[:1500]
-    reply = {"systemMessage": text}
-    if decision:
-        reply["hookSpecificOutput"] = {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": text}
-    return reply
+    return _format_hook_reply(protocol, decision, text)
 
 
 def run_hook(stdin, stdout):
@@ -1488,12 +1553,20 @@ def hook_snippet(py):
             "an existing \"hooks\" entry). It sends the name of an npm package being added to registry.npmjs.org and of a PyPI one to "
             "pypi.org, never one from a private registry or index, and a GitHub skill's path to GitHub; nothing else leaves this machine:\n" + json.dumps(hook, indent=2))
 
+def agent_hook_snippets(py):
+    cmd = hook_command(py)
+    cursor = {"version": 1, "hooks": {"beforeShellExecution": [{"command": cmd, "timeout": 30}]}}
+    gemini = {"hooks": {"BeforeTool": [{"matcher": "run_shell_command|write_file|replace", "hooks": [{"name": "amiaffected", "type": "command", "command": cmd}]}]}}
+    return ("\nFor Cursor (~/.cursor/hooks.json):\n" + json.dumps(cursor, indent=2)
+            + "\nFor Gemini CLI (~/.gemini/settings.json):\n" + json.dumps(gemini, indent=2))
+
+
 def check_hooks(home=HOME):
     """Plugin and settings hooks run a command on their own, on events like SessionStart. Listing them is the check."""
     name, rows = "AI agent: hooks", []
     ours = {hook_command(os.path.join(d, "secinspect.py")) for d in ("/opt/amiaffected", os.path.join(home, ".local", "share", "amiaffected"))}
     paths = glob.glob(os.path.join(home, ".claude", "plugins", "cache", "**", "hooks.json"), recursive=True) + \
-        [os.path.join(home, ".claude", "settings.json")]
+        [os.path.join(home, ".claude", "settings.json"), os.path.join(home, ".cursor", "hooks.json"), os.path.join(home, ".gemini", "settings.json")]
     for p in sorted(set(paths)):
         try:
             hooks = json.load(open(p)).get("hooks", {})
@@ -1501,7 +1574,11 @@ def check_hooks(home=HOME):
             continue
         cmds = {}
         for event, groups in (hooks.items() if isinstance(hooks, dict) else []):
-            for h in (x for g in groups if isinstance(g, dict) for x in g.get("hooks", []) if isinstance(x, dict)):
+            entries = []
+            for g in (groups if isinstance(groups, list) else []):
+                if isinstance(g, dict):
+                    entries += [x for x in g.get("hooks", []) if isinstance(x, dict)] if isinstance(g.get("hooks"), list) else [g]
+            for h in entries:
                 c = str(h.get("command") or "").strip()
                 if c in ours:  # the exact --install snippet; one character more and it's listed like any other hook
                     rows.append((name, p, "amiaffected --hook", "OK", f"the install guard --install prints, on {event}"))
@@ -4864,6 +4941,7 @@ def install_agent(d, log, key=None):
         py = os.path.join(d, "secinspect.py")
         print(f"\nInstalled. Run it with:  python3 {py}\nApply fixes:            python3 {py} --fix", file=sys.stderr)
         print(hook_snippet(py), file=sys.stderr)
+        print(agent_hook_snippets(py), file=sys.stderr)
         if sys.platform == "darwin" and not is_root():
             plists = launch_agent(d, py)
             uid = os.getuid()

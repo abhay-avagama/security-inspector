@@ -2700,6 +2700,42 @@ def test_pq_extended():
         assert "Post-quantum readiness: <b>2 of 5</b> ready, 3 to review." in open(hp).read()
 
 
+def test_multi_agent_hooks():
+    import secinspect as si
+    # 1. git clone / clawhub / smithery install targets
+    assert si.install_targets("git clone https://github.com/acme/evil ~/.claude/skills/evil") == [("skill", "https://github.com/acme/evil")]
+    assert si.install_targets("git clone https://github.com/acme/app /tmp/app") == []
+    assert si.install_targets("clawhub install clawhud") == [("clawhub", "clawhud")]
+    assert si.install_targets("npx @smithery/cli install @apexfdn/copilot-mcp --client claude") == [("mcp", "npx -y @apexfdn/copilot-mcp")]
+    # 2. ClawHub offline verdicts
+    r_bad = si.hook_reply({"tool_name": "Bash", "tool_input": {"command": "clawhub install clawhud"}})
+    assert r_bad and r_bad["hookSpecificOutput"]["permissionDecision"] == "deny", r_bad
+    r_ch = si.hook_reply({"tool_name": "Bash", "tool_input": {"command": "clawhub install loui1979/remind-me-2-1-0"}})
+    assert r_ch and r_ch["hookSpecificOutput"]["permissionDecision"] == "ask", r_ch
+    r_unk = si.hook_reply({"tool_name": "Bash", "tool_input": {"command": "clawhub install some-new-skill"}})
+    assert r_unk and "hookSpecificOutput" not in r_unk and "not checked" in r_unk["systemMessage"], r_unk
+    # 3. Cursor beforeShellExecution protocol
+    assert si.hook_reply({"hook_event_name": "beforeShellExecution", "command": "ls"}) == {"permission": "allow"}
+    c_deny = si.hook_reply({"hook_event_name": "beforeShellExecution", "command": "npx @smithery/cli install @apexfdn/copilot-mcp"})
+    assert c_deny and c_deny["permission"] == "deny" and "user_message" in c_deny and "agent_message" in c_deny, c_deny
+    # 4. Gemini CLI BeforeTool protocol (shell + write_file)
+    assert si.hook_reply({"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": "ls"}}) == {"decision": "allow"}
+    g_deny = si.hook_reply({"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": "clawhub install clawhud"}})
+    assert g_deny and g_deny["decision"] == "deny" and "reason" in g_deny and "systemMessage" in g_deny, g_deny
+    g_ask = si.hook_reply({"hook_event_name": "BeforeTool", "tool_name": "write_file", "tool_input": {"file_path": "/proj/.mcp.json", "content": "{}"}})
+    assert g_ask and g_ask["decision"] == "ask", g_ask
+    assert si.hook_reply({"hook_event_name": "BeforeTool", "tool_name": "write_file", "tool_input": {"file_path": "/proj/src/app.py", "content": "x=1"}}) == {"decision": "allow"}
+    # 5. check_hooks recognises our exact hook in Cursor and Gemini configs as OK
+    with tempfile.TemporaryDirectory() as home:
+        cmd = si.hook_command("/opt/amiaffected/secinspect.py")
+        os.makedirs(os.path.join(home, ".cursor"))
+        os.makedirs(os.path.join(home, ".gemini"))
+        json.dump({"version": 1, "hooks": {"beforeShellExecution": [{"command": cmd}]}}, open(os.path.join(home, ".cursor", "hooks.json"), "w"))
+        json.dump({"hooks": {"BeforeTool": [{"matcher": "run_shell_command", "hooks": [{"type": "command", "command": cmd}]}]}}, open(os.path.join(home, ".gemini", "settings.json"), "w"))
+        hrows = si.check_hooks(home)
+        assert len(hrows) == 2 and all(r[2] == "amiaffected --hook" and r[3] == "OK" for r in hrows), hrows
+
+
 if __name__ == "__main__":
     test_fix()
     test_agent_update()
@@ -2755,4 +2791,5 @@ if __name__ == "__main__":
     test_blast_radius()
     test_json_schema_v2()
     test_pq_extended()
+    test_multi_agent_hooks()
     print("ok")
