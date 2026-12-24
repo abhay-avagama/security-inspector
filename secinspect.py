@@ -4315,6 +4315,215 @@ summary{{cursor:pointer;padding:8px 0;display:flex;gap:8px;align-items:center;fl
 {"" if subject else f'<h2>Pass it on</h2><p class="sub">{e(share_line(rows))}</p><pre class="share">{e(RUN_CMD)}</pre>'}</main></body></html>""")
 
 
+def audit_log_summary(log_path):
+    """Read-only summary and chain verification of the tamper-evident audit log (never leaks secret values)."""
+    info = {"path": log_path or "", "verified": True, "entries": 0, "status": "empty",
+            "detail": "not found (no fixes or hook decisions logged yet)", "last_hash": "",
+            "hook_decisions": {"deny": 0, "ask": 0, "note": 0}, "fix_events": 0}
+    if not log_path or not os.path.exists(log_path):
+        return info
+    ok, res = verify_log(log_path)
+    info["verified"] = bool(ok)
+    if not ok:
+        info["status"] = "broken"
+        info["detail"] = str(res)
+        return info
+    info["entries"] = int(res)
+    info["status"] = "intact" if info["entries"] else "empty"
+    info["detail"] = f"{info['entries']} entries, hash chain intact" if info["entries"] else "empty log"
+    try:
+        lines = open(log_path).read().splitlines()
+        if lines:
+            last = json.loads(lines[-1])
+            info["last_hash"] = str(last.get("hash", ""))[:16]
+        for ln in lines:
+            rec = json.loads(ln)
+            ev = rec.get("event", "")
+            if ev == "hook_decision":
+                dec = rec.get("decision", "note")
+                info["hook_decisions"][dec] = info["hook_decisions"].get(dec, 0) + 1
+            elif ev in ("applied", "fix", "setting_changed"):
+                info["fix_events"] += 1
+    except Exception:
+        pass
+    return info
+
+
+def evidence_data(rows, root="", machine=None, agents=None, log_path=None):
+    """Build structured compliance/audit evidence (CERT-In CIAD-2026-0049, SOC 2 CC6/CC7, ISO 27001 A.8)."""
+    doc = json_report(rows, root=root, machine=machine, agents=agents if agents is not None else [])
+    log_info = audit_log_summary(log_path)
+    findings = doc["findings"]
+    inv = doc.get("agents", [])
+    pq = doc.get("post_quantum", {"ready": 0, "needs_work": 0, "total": 0})
+
+    def bucket_status(matched, require_checked=False):
+        aff = sum(f["status"] == "AFFECTED" for f in matched)
+        rev = sum(f["status"] == "REVIEW" for f in matched)
+        unk = sum(f["status"] == "UNKNOWN" for f in matched)
+        if aff:
+            return "FAIL", aff, rev
+        if rev or unk:
+            return "ATTENTION", aff, rev + unk
+        if require_checked and not matched:
+            return "NOT CHECKED", 0, 0
+        return "PASS", 0, 0
+
+    sec_rows = [f for f in findings if f["item"] == "AI agent: secrets in reach"]
+    agent_rows = [f for f in findings if f["evidence"]["source"] == "agent" and f["item"] != "AI agent: secrets in reach"]
+    exploited_rows = [f for f in findings if f["exploited"] and f["status"] == "AFFECTED"]
+    vuln_rows = [f for f in findings if f["evidence"]["source"] in ("curated", "vendor", "osv")]
+    harden_rows = [f for f in findings if f["item"] in (LISTENING, "Mac settings", "Linux firewall", "SSH server", "Automatic updates") or SERVING in f["item"]]
+    pq_rows = [f for f in findings if f["item"].startswith("Post-quantum")]
+    ca_rows = [f for f in findings if "eMudhra" in f["item"] or "CA" in f["item"]]
+    eol_rows = [f for f in findings if f["item"] == "End of life"]
+    hook_active = any(i.get("kind") == "hook" and i.get("name") == "amiaffected --hook" and i.get("status") == "OK" for i in inv)
+
+    controls = []
+    def add_ctrl(cid, framework, title, matched, note="", override_status=None, require_checked=False):
+        st, aff, rev = bucket_status(matched, require_checked=require_checked)
+        if override_status:
+            st = override_status
+        controls.append({"id": cid, "framework": framework, "title": title, "status": st,
+                         "affected": aff, "review": rev, "evidence": note or f"{aff} affected, {rev} review"})
+
+    add_ctrl("CIAD-2026-0049 §1", "CERT-In", "Credentials & secrets in reach of AI agents", sec_rows,
+             "No exposed secrets found in tracked files, shell history, or static deploy creds" if not any(f["status"] in ("AFFECTED", "REVIEW") for f in sec_rows)
+             else f"{sum(f['status'] in ('AFFECTED', 'REVIEW') for f in sec_rows)} credential/secret location(s) flagged (values redacted)")
+    add_ctrl("CIAD-2026-0049 §2", "CERT-In", "AI agent permissions, MCP servers, skills & instruction files", agent_rows,
+             f"{len(inv)} agent artifact(s) inventoried; runtime --hook {'active' if hook_active else 'not detected'}")
+    add_ctrl("CC6.1 / CC7.1", "SOC 2", "Exploited & known vulnerability management (CISA KEV / OSV / vendor)", vuln_rows,
+             f"{len(exploited_rows)} exploited (KEV/MAL) active; {sum(f['status'] == 'AFFECTED' for f in vuln_rows)} total affected")
+    add_ctrl("CC6.6 / CC7.2", "SOC 2", "Endpoint & server hardening, listening services, audit trail", harden_rows,
+             f"Audit log: {log_info['detail']}" + (f" (tail {log_info['last_hash']})" if log_info["last_hash"] else ""),
+             override_status="FAIL" if not log_info["verified"] else None)
+    add_ctrl("A.8.8 / A.8.9", "ISO 27001", "Technical vulnerabilities & end-of-life software", vuln_rows + eol_rows,
+             f"{sum(f['status'] == 'AFFECTED' for f in vuln_rows)} vulnerable, {sum(f['status'] in ('AFFECTED', 'REVIEW') for f in eol_rows)} end-of-life")
+    add_ctrl("A.8.24", "ISO 27001", "Cryptographic posture (post-quantum TLS/SSH & CA trust stores)", pq_rows + ca_rows,
+             (f"Post-quantum: {pq['ready']} of {pq['total']} ready" if pq["total"] else "Post-quantum checks not run")
+             + (f"; CA trust store: {sum(f['status'] == 'AFFECTED' for f in ca_rows)} affected" if ca_rows else ""),
+             require_checked=True)
+
+    return {
+        "schema_version": doc["schema_version"],
+        "generated": doc["generated"],
+        "machine": doc.get("machine", platform.node()),
+        "platform": platform.platform(),
+        "root": doc.get("root", root),
+        "tool": doc["tool"],
+        "release": doc["release"],
+        "summary": doc["summary"],
+        "post_quantum": pq,
+        "audit_log": log_info,
+        "controls": controls,
+        "agents": inv,
+        "findings": findings,
+    }
+
+
+def evidence_report(rows, path, root="", machine=None, agents=None, log_path=None):
+    """Write a self-contained, print-ready HTML Compliance & Audit Evidence Pack (zero external requests)."""
+    e = html.escape
+    data = evidence_data(rows, root=root, machine=machine, agents=agents, log_path=log_path)
+    s, t, pq, lg = data["summary"], data["tool"], data["post_quantum"], data["audit_log"]
+    badge_cls = lambda st: {"PASS": "OK", "FAIL": "AFFECTED", "ATTENTION": "REVIEW", "NOT CHECKED": "NOTFOUND"}.get(st, "REVIEW")
+
+    ctrl_rows = "".join(
+        f'<tr><td><b>{e(c["framework"])}</b><br><span class="muted">{e(c["id"])}</span></td>'
+        f'<td>{e(c["title"])}</td>'
+        f'<td><span class="pill {badge_cls(c["status"])}">{e(c["status"])}</span></td>'
+        f'<td>{e(c["evidence"])}</td></tr>'
+        for c in data["controls"]
+    )
+
+    inv_rows = "".join(
+        f'<tr><td>{e(i.get("kind", ""))}</td><td><b>{e(str(i.get("name", ""))[:50])}</b></td>'
+        f'<td>{e(str(i.get("runs", ""))[:60])}</td>'
+        f'<td><span class="pill {str(i.get("status", "OK")).replace(" ", "")}">{e(str(i.get("status", "OK")))}</span></td>'
+        f'<td class="path">{e(str(i.get("where", "")))}</td></tr>'
+        for i in data["agents"]
+    ) or '<tr><td colspan="5" class="muted">No AI coding-agent MCP servers, skills, hooks or permission findings detected.</td></tr>'
+
+    actionable = [f for f in data["findings"] if f["status"] in ("AFFECTED", "REVIEW", "UNKNOWN")]
+    find_rows = "".join(
+        f'<tr><td><span class="pill {f["status"].replace(" ", "")}">{e(f["status"])}</span>'
+        + (' <span class="pill AFFECTED">EXPLOITED</span>' if f["exploited"] else '') + '</td>'
+        f'<td><b>{e(f["item"])}</b><br><span class="path">{e(f["id"])}</span></td>'
+        f'<td>{e(str(f["found"]))}' + (f'<br><span class="muted">{e(", ".join(f["advisories"][:4]))}</span>' if f["advisories"] else '') + '</td>'
+        f'<td class="path">{e(str(f["where"]))}</td>'
+        f'<td>{e(str(f["note"]))}</td></tr>'
+        for f in actionable
+    ) or '<tr><td colspan="5" class="muted">No AFFECTED, REVIEW or UNKNOWN findings.</td></tr>'
+
+    hd = lg["hook_decisions"]
+    pq_val = f'{pq["ready"]}/{pq["total"]}' if pq["total"] else "n/a"
+    open(path, "w").write(f"""<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security Audit Evidence Pack — {e(data["machine"])}</title><style>
+:root{{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--card:#fff;--line:#e7e5e4;--bad:#b91c1c;--warn:#b45309;--ok:#15803d;--na:#78716c}}
+body{{margin:0;padding:28px 18px;background:var(--bg);color:var(--fg);font:13px/1.5 system-ui,-apple-system,sans-serif}}
+main{{max-width:1040px;margin:auto}} h1{{margin:0;font-size:22px}} h2{{font-size:15px;margin:26px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}}
+.muted{{color:var(--muted)}} .notice{{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:8px;padding:10px 14px;margin:14px 0;font-size:12.5px}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:14px 0}}
+.card{{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}}
+.card b{{display:block;font-size:22px;margin-bottom:2px}} .card.bad b{{color:var(--bad)}} .card.warn b{{color:var(--warn)}} .card.ok b{{color:var(--ok)}}
+.meta{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px 18px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-size:12.5px}}
+.meta div b{{color:var(--muted);font-weight:600;margin-right:6px}}
+table{{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:12.5px}}
+th,td{{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}} th{{background:var(--bg);font-weight:600;color:var(--muted)}}
+tr:last-child td{{border-bottom:0}}
+.pill{{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:99px;border:1px solid;white-space:nowrap}}
+.AFFECTED{{color:var(--bad)}} .REVIEW,.UNKNOWN{{color:var(--warn)}} .OK{{color:var(--ok)}} .NOTFOUND{{color:var(--na)}}
+.path{{font:11.5px ui-monospace,SFMono-Regular,monospace;word-break:break-all;color:var(--muted)}}
+@media print{{body{{background:#fff;padding:0}} .card,table,.meta,.notice{{break-inside:avoid}} tr{{break-inside:avoid}}}}
+</style></head><body><main>
+<h1>Security Audit Evidence Pack</h1>
+<p class="muted">Generated by <b>Am I affected?</b> (<code>secinspect.py</code>) · {e(data["generated"])}</p>
+<div class="notice"><b>Scope:</b> Point-in-time local security evidence for audit preparation (CERT-In CIAD-2026-0049, SOC 2 CC6/CC7, ISO 27001 A.8). This report is technical evidence, not a compliance certification. Secret values are never read into or printed in this document.</div>
+
+<h2>1. Tool Attestation &amp; Host Metadata</h2>
+<div class="meta">
+  <div><b>Machine:</b> {e(data["machine"])}</div>
+  <div><b>Platform:</b> {e(data["platform"])}</div>
+  <div><b>Scan root:</b> <span class="path">{e(data["root"])}</span></div>
+  <div><b>Signature:</b> {e("Verified (offline Ed25519 release key)" if t["signed"] else data["release"])}</div>
+  <div><b>Script SHA-256:</b> <span class="path">{e(t["script_sha256"] or "unstamped")}</span></div>
+  <div><b>Advisories released:</b> {e(t["advisories_released"])}</div>
+  <div><b>Audit log chain:</b> <span class="pill {('OK' if lg['verified'] else 'AFFECTED')}">{e(lg["status"].upper())}</span> {e(lg["detail"])}</div>
+  <div><b>Audit tail hash:</b> <span class="path">{e(lg["last_hash"] or "none")}</span></div>
+</div>
+
+<div class="grid">
+  <div class="card {'bad' if s['affected'] else 'ok'}"><b>{s['affected']}</b>Affected ({s['exploited']} exploited)</div>
+  <div class="card {'warn' if s['review'] else 'ok'}"><b>{s['review']}</b>Needs review</div>
+  <div class="card {'warn' if pq['needs_work'] else 'ok'}"><b>{e(pq_val)}</b>Post-quantum ready</div>
+  <div class="card"><b>{len(data['agents'])}</b>AI agent artifacts</div>
+  <div class="card {'ok' if lg['verified'] else 'bad'}"><b>{lg['entries']}</b>Audit log entries</div>
+</div>
+
+<h2>2. Control Mapping (CERT-In · SOC 2 · ISO 27001)</h2>
+<table><thead><tr><th>Framework / ID</th><th>Control Area</th><th>Status</th><th>Evidence Summary</th></tr></thead>
+<tbody>{ctrl_rows}</tbody></table>
+
+<h2>3. Tamper-Evident Audit Log Summary</h2>
+<div class="meta">
+  <div><b>Log path:</b> <span class="path">{e(lg["path"] or "not configured")}</span></div>
+  <div><b>Chain verification:</b> {e(lg["detail"])}</div>
+  <div><b>Hook decisions logged:</b> deny={hd.get("deny", 0)}, ask={hd.get("ask", 0)}, note={hd.get("note", 0)}</div>
+  <div><b>Remediation events logged:</b> {lg["fix_events"]}</div>
+</div>
+
+<h2>4. AI Coding-Agent Inventory</h2>
+<table><thead><tr><th>Kind</th><th>Name</th><th>Target / Source</th><th>Status</th><th>Location</th></tr></thead>
+<tbody>{inv_rows}</tbody></table>
+
+<h2>5. Actionable Findings ({len(actionable)} of {s['total']} total rows)</h2>
+<table><thead><tr><th>Status</th><th>Item / Stable ID</th><th>Observed / Advisories</th><th>Location</th><th>Detail</th></tr></thead>
+<tbody>{find_rows}</tbody></table>
+</main></body></html>""")
+    return data
+
+
 FEED_URL = "https://cve.now/feed?tech={}&format=json"
 
 
@@ -5050,6 +5259,8 @@ def main(argv):
     ap.add_argument("dirs", nargs="*", help="search only these folders for Python envs, lockfiles and CA bundles")
     ap.add_argument("--docker", action="store_true", help="also look inside every local Docker image (slow)")
     ap.add_argument("--html", metavar="FILE", help="also write an HTML report")
+    ap.add_argument("--evidence", metavar="FILE",
+                    help="also write a print-ready HTML compliance & audit evidence pack (CERT-In, SOC 2, ISO 27001, agent inventory, audit log chain)")
     ap.add_argument("--json", metavar="FILE", help="also write the findings and the agent inventory as JSON")
     ap.add_argument("--agents", action="store_true", help="also list every MCP server, skill, hook and agent permission setting "
                                                           "found: what it runs, whether it is pinned, and what was flagged")
@@ -5198,12 +5409,15 @@ def main(argv):
     pq = pq_summary(rows)
     if pq["total"]:
         print(f"\nPost-quantum: {pq['ready']} of {pq['total']} ready, {pq['needs_work']} to review", file=sys.stderr)
-    inventory = agent_inventory(rows, os.path.join(roots[0], ".no-home") if args.files_only else HOME) if args.agents or args.json else []
+    inventory = agent_inventory(rows, os.path.join(roots[0], ".no-home") if args.files_only else HOME) if args.agents or args.json or args.evidence else []
     if args.agents:
         print("\n" + "\n".join(inventory_table(inventory)))
     if args.json:
         json.dump(json_report(rows, root=root, machine=platform.node(), agents=inventory), open(args.json, "w"), indent=1)
         print(f"JSON written to {os.path.abspath(args.json)}", file=sys.stderr)
+    if args.evidence:
+        evidence_report(rows, args.evidence, root=root, machine=platform.node(), agents=inventory, log_path=log_path)
+        print(f"Evidence pack written to {os.path.abspath(args.evidence)}", file=sys.stderr)
     print("\n" + release_line(), file=sys.stderr)  # stderr, so the table on stdout stays clean for scripts
     if not args.files_only and not WINDOWS:  # not in CI or cron; the one-liner is a shell command, so not on Windows either
         print(share_line(rows) + RUN_CMD, file=sys.stderr)

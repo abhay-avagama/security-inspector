@@ -2812,6 +2812,49 @@ def test_hook_runtime_and_audit():
         assert si.verify_log(log) == (True, 3), si.verify_log(log)
 
 
+def test_evidence_pack():
+    import secinspect as si
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, "audit.jsonl")
+        al = si.AuditLog(log)
+        al.write("hook_decision", protocol="claude", decision="deny", summary="blocked exfil")
+        al.write("hook_decision", protocol="cursor", decision="ask", summary="confirm cred read")
+        al.write("applied", item="nginx")
+        rows = [
+            ("AI agent: secrets in reach", f"{d}/.env", ".env", "REVIEW", "agent in reach"),
+            ("Vite dev server", f"{d}/package-lock.json", "6.4.2", "AFFECTED", "upgrade to 6.4.6+"),
+            ("Post-quantum TLS", "/opt/homebrew/bin/node", "OpenSSL 3.5.1", "OK", ""),
+        ]
+        inv = [{"kind": "hook", "name": "amiaffected --hook", "where": "~/.claude/settings.json", "runs": "runs on its own", "status": "OK", "findings": []}]
+        html_path = os.path.join(d, "evidence.html")
+        data = si.evidence_report(rows, html_path, root=d, machine="audit-mac", agents=inv, log_path=log)
+        assert data["audit_log"]["verified"] is True and data["audit_log"]["entries"] == 3, data["audit_log"]
+        assert data["audit_log"]["hook_decisions"] == {"deny": 1, "ask": 1, "note": 0} and data["audit_log"]["fix_events"] == 1
+        assert len(data["audit_log"]["last_hash"]) == 16
+        ctrls = {c["id"]: c for c in data["controls"]}
+        assert ctrls["CIAD-2026-0049 §1"]["status"] == "ATTENTION"
+        assert ctrls["CIAD-2026-0049 §2"]["status"] == "PASS" and "runtime --hook active" in ctrls["CIAD-2026-0049 §2"]["evidence"]
+        assert ctrls["CC6.1 / CC7.1"]["status"] == "FAIL"
+        assert ctrls["CC6.6 / CC7.2"]["status"] == "PASS"
+        assert ctrls["A.8.24"]["status"] == "PASS"
+        body = open(html_path).read()
+        assert "Security Audit Evidence Pack" in body and "not a compliance certification" in body
+        assert "CERT-In" in body and "SOC 2" in body and "ISO 27001" in body and data["audit_log"]["last_hash"] in body
+        assert "<script" not in body and "<link" not in body  # self-contained, zero external assets
+        # Tampered audit log flips CC6.6 / CC7.2 to FAIL
+        open(log, "a").write('{"tampered": true}\n')
+        bad = si.evidence_data(rows, root=d, machine="audit-mac", agents=inv, log_path=log)
+        assert bad["audit_log"]["verified"] is False and bad["audit_log"]["status"] == "broken"
+        assert {c["id"]: c["status"] for c in bad["controls"]}["CC6.6 / CC7.2"] == "FAIL"
+        # End-to-end CLI smoke test
+        empty = os.path.join(d, "empty"); os.makedirs(empty)
+        cli_html = os.path.join(d, "cli-evidence.html")
+        r = subprocess.run([sys.executable, si.__file__, "--files-only", "--no-update-check",
+                            "--audit-log", os.path.join(d, "none.jsonl"), "--evidence", cli_html, empty],
+                           capture_output=True, text=True)
+        assert r.returncode == 0 and os.path.exists(cli_html) and "Security Audit Evidence Pack" in open(cli_html).read(), r.stderr
+
+
 if __name__ == "__main__":
     test_fix()
     test_agent_update()
@@ -2869,4 +2912,5 @@ if __name__ == "__main__":
     test_pq_extended()
     test_multi_agent_hooks()
     test_hook_runtime_and_audit()
+    test_evidence_pack()
     print("ok")
