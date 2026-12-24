@@ -9,17 +9,17 @@
 <meta property="og:url" content="https://amiaffected.now/blog/">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "CollectionPage", "headline": "Research & security maintenance notes", "url": "https://amiaffected.now/blog/", "publisher": {"@type": "Organization", "name": "Avagama Consulting"}}</script>
 <style>
-:root{--bg:#f6f8fa;--surface:#ffffff;--fg:#0f172a;--muted:#475569;--line:#dbe2ea;--code:#eef2f6;--accent:#1d4ed8}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--surface:#161b22;--fg:#e6edf3;--muted:#8b949e;--line:#2a333f;--code:#121820;--accent:#60a5fa}}
+:root{--bg:#f8fafc;--surface:#ffffff;--fg:#0f172a;--muted:#475569;--line:#e2e8f0;--code:#f1f5f9;--accent:#2563eb;--hero-bg:#090d16;--hero-fg:#f8fafc;--hero-muted:#94a3b8;--hero-line:#1e293b}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--surface:#111827;--fg:#f1f5f9;--muted:#94a3b8;--line:#1e293b;--code:#0f172a;--accent:#60a5fa}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
-header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
-header.top nav{max-width:64rem;margin:0 auto;padding:0 20px;display:flex;align-items:center;gap:1rem;height:3.5rem}
-header.top .brand{font-weight:750;color:var(--fg);text-decoration:none;white-space:nowrap;letter-spacing:-.02em;font-size:16px}
+header.top{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--hero-bg) 92%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--hero-line)}
+header.top nav{max-width:66rem;margin:0 auto;padding:0 20px;display:flex;align-items:center;gap:1rem;height:3.5rem}
+header.top .brand{font-weight:800;color:var(--hero-fg);text-decoration:none;white-space:nowrap;letter-spacing:-.02em;font-size:16px}
 header.top ul{display:flex;gap:.2rem;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none}
 header.top ul::-webkit-scrollbar{display:none}
-header.top li a{display:block;padding:.35rem .55rem;border-radius:6px;font-size:14px;color:var(--muted);text-decoration:none;white-space:nowrap}
-header.top li a:hover,header.top li a[aria-current]{color:var(--fg);background:var(--code)}
+header.top li a{display:block;padding:.35rem .55rem;border-radius:6px;font-size:14px;color:var(--hero-muted);text-decoration:none;white-space:nowrap}
+header.top li a:hover,header.top li a[aria-current]{color:var(--hero-fg);background:rgba(255,255,255,.08)}
 header.top li a[aria-current]{font-weight:600}
 main{max-width:48rem;margin:0 auto;padding:2.5rem 20px 4.5rem}
 h1{font-size:clamp(1.9rem,4vw,2.6rem);line-height:1.1;margin:0 0 .6rem;letter-spacing:-.03em;font-weight:750}
