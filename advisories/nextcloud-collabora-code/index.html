@@ -5,35 +5,77 @@
 <meta name="description" content="Check whether Nextcloud Collabora CODE on your machine is affected by CVE-2026-110447. Fixed in 26.4.303. One command checks it; nothing to install.">
 <link rel="canonical" href="https://amiaffected.now/advisories/nextcloud-collabora-code/">
 <style>
-:root{--bg:#fbfaf7;--fg:#1c1b19;--muted:#6b675f;--line:#e4e0d8;--code:#f1eee8;--accent:#b4361c}
-@media (prefers-color-scheme:dark){:root{--bg:#161513;--fg:#ece9e3;--muted:#9c978d;--line:#2e2c28;--code:#211f1c;--accent:#f0805f}}
+:root{--bg:#f6f8fa;--surface:#ffffff;--fg:#0f172a;--muted:#475569;--line:#dbe2ea;--code:#eef2f6;--accent:#1d4ed8;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--term-bg:#0f172a;--term-fg:#e2e8f0;--term-muted:#94a3b8}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--surface:#161b22;--fg:#e6edf3;--muted:#8b949e;--line:#2a333f;--code:#121820;--accent:#60a5fa;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--term-bg:#090d13;--term-fg:#e6edf3;--term-muted:#8b949e}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 ui-sans-serif,system-ui,-apple-system,sans-serif}
-main{max-width:44rem;margin:0 auto;padding:3rem 16px 4rem}
-h1{font-size:2.6rem;line-height:1.1;margin:0 0 1rem;letter-spacing:-.02em}
-h2{font-size:1.1rem;margin:2.5rem 0 .5rem}
-p,li{color:var(--fg)}.muted{color:var(--muted)}
-pre{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:1rem;overflow-x:auto;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
-.run{position:relative}.share button{font:13px system-ui;padding:.2rem .6rem;margin-left:.3rem;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--fg);cursor:pointer}.run button{position:absolute;top:.6rem;right:.6rem;font:13px system-ui;padding:.25rem .6rem;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--fg);cursor:pointer}
-table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:.5rem .5rem .5rem 0;border-top:1px solid var(--line);vertical-align:top}th{text-align:left;font-size:.85em;color:var(--muted,inherit)}td:first-child{font-weight:600;white-space:nowrap;padding-right:1rem}
-a{color:var(--accent)}
-footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
-header.top{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-header.top nav{max-width:44rem;margin:0 auto;padding:0 16px;display:flex;align-items:center;gap:1rem;height:3.25rem}
-header.top .brand{font-weight:700;color:var(--fg);text-decoration:none;white-space:nowrap;letter-spacing:-.01em}
-header.top ul{display:flex;gap:.25rem;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none}header.top ul::-webkit-scrollbar{display:none}
-header.top li a{display:block;padding:.35rem .5rem;border-radius:6px;font-size:15px;color:var(--muted);text-decoration:none;white-space:nowrap}
-header.top li a:hover{color:var(--fg);background:var(--code)}header.top li a[aria-current]{color:var(--fg);background:var(--code);font-weight:600}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:64rem;margin:0 auto;padding:2.5rem 20px 4.5rem}
+h1{font-size:clamp(2rem,4.2vw,2.9rem);line-height:1.08;margin:0 0 1rem;letter-spacing:-.03em;font-weight:750}
+h2{font-size:1.3rem;line-height:1.25;margin:3.25rem 0 .75rem;letter-spacing:-.02em;font-weight:700}
+h3{font-size:1rem;line-height:1.3;margin:0 0 .4rem;font-weight:650}
+p,li{color:var(--fg);max-width:72ch}
+.muted{color:var(--muted)}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:2px}
+a:hover{text-decoration-thickness:2px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:1rem 1.1rem;overflow-x:auto;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;margin:.75rem 0}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:.88em;background:var(--code);padding:.1em .32em;border-radius:4px}
+pre code{background:none;padding:0;font-size:inherit}
+header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header.top nav{max-width:64rem;margin:0 auto;padding:0 20px;display:flex;align-items:center;gap:1rem;height:3.5rem}
+header.top .brand{font-weight:750;color:var(--fg);text-decoration:none;white-space:nowrap;letter-spacing:-.02em;font-size:16px}
+header.top ul{display:flex;gap:.2rem;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none}
+header.top ul::-webkit-scrollbar{display:none}
+header.top li a{display:block;padding:.35rem .55rem;border-radius:6px;font-size:14px;color:var(--muted);text-decoration:none;white-space:nowrap}
+header.top li a:hover,header.top li a[aria-current]{color:var(--fg);background:var(--code)}
+header.top li a[aria-current]{font-weight:600}
 h2[id]{scroll-margin-top:4.5rem}
-.oss{border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--code);border-radius:8px;padding:.9rem 1.1rem;margin:1.5rem 0}.oss p{margin:.5rem 0 0}.oss p.badges{margin:0}.badges{display:flex;flex-wrap:wrap;gap:.4rem}.badge{display:inline-flex;font:12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;border-radius:4px;overflow:hidden;text-decoration:none;border:1px solid var(--line)}.badge span{padding:.3rem .45rem}.badge span:first-child{background:var(--fg);color:var(--bg)}.badge span:last-child{background:var(--bg);color:var(--fg);font-weight:600}a.badge:hover span:last-child{color:var(--accent)}
-@media (max-width:560px){header.top nav{flex-direction:column;align-items:stretch;height:auto;gap:0;padding:.55rem 16px .4rem}header.top ul{margin:.3rem -.5rem 0;gap:0;flex-wrap:wrap}header.top li a{padding:.3rem .5rem;font-size:14.5px}}
+.hero{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.95fr);gap:2rem;align-items:start;padding:.5rem 0 1.5rem;border-bottom:1px solid var(--line)}
+.hero-lead{font-size:1.08rem;line-height:1.55;color:var(--muted);margin:0 0 1.35rem;max-width:56ch}
+.run{position:relative;margin:.75rem 0}
+.run pre{background:var(--surface);border:1.5px solid var(--fg);padding:.95rem 4.8rem .95rem 1.05rem;font-weight:500;margin:0}
+.run button,.share button{font:12.5px ui-sans-serif,system-ui,sans-serif;font-weight:600;padding:.32rem .7rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
+.run button{position:absolute;top:50%;right:.65rem;transform:translateY(-50%)}
+.run button:hover,.share button:hover{border-color:var(--accent);color:var(--accent)}
+.subcmd{font-size:13.5px;color:var(--muted);margin:.6rem 0 1rem}
+.badges{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0 0}
+.badge{display:inline-flex;font:12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;border-radius:5px;overflow:hidden;text-decoration:none;border:1px solid var(--line)}
+.badge span{padding:.32rem .5rem}
+.badge span:first-child{background:var(--code);color:var(--muted)}
+.badge span:last-child{background:var(--surface);color:var(--fg);font-weight:600}
+a.badge:hover span:last-child{color:var(--accent)}
+.term{background:var(--term-bg);color:var(--term-fg);border:1px solid var(--line);border-radius:10px;overflow:hidden;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+.term-bar{display:flex;align-items:center;justify-content:space-between;padding:.55rem .9rem;border-bottom:1px solid rgba(255,255,255,.1);font-size:11.5px;color:var(--term-muted)}
+.term-body{padding:.95rem 1.05rem;white-space:pre-wrap;word-break:break-word}
+.t-dim{color:var(--term-muted)} .t-bad{color:#f87171;font-weight:600} .t-warn{color:#fbbf24;font-weight:600} .t-ok{color:#4ade80;font-weight:600} .t-cmd{color:#93c5fd}
+.pillars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:1.25rem 0}
+.pillar{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:1.15rem 1.25rem}
+.pillar p{margin:.35rem 0 0;font-size:14.5px;color:var(--muted);max-width:none}
+.pillar .tag{display:inline-block;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--accent);background:var(--code);padding:.12rem .45rem;border-radius:4px;margin-bottom:.5rem}
+.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:1rem 0}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:1.1rem 1.25rem}
+.box p{margin:.4rem 0 0;font-size:14.5px;color:var(--muted);max-width:none}
+.box.accent{border-left:3px solid var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:14.5px;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:.75rem 0}
+td,th{padding:.6rem .85rem;border-top:1px solid var(--line);vertical-align:top}
+tr:first-child td,tr:first-child th{border-top:0}
+th{text-align:left;font-size:13px;font-weight:650;color:var(--muted);background:var(--code)}
+td:first-child{font-weight:600;white-space:nowrap;padding-right:1.1rem}
+details.fold{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.75rem 1rem;margin:1rem 0}
+details.fold summary{cursor:pointer;font-weight:650;font-size:14.5px}
+details.fold table{border:0;margin:.75rem 0 0}
+.oss{border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--surface);border-radius:8px;padding:.95rem 1.15rem;margin:1.5rem 0}
+.oss p{margin:.45rem 0 0;font-size:14.5px;max-width:none}
+.oss p.badges{margin:0}
+footer{margin-top:3.5rem;padding-top:1.25rem;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+footer p{max-width:none}
+@media (max-width:860px){.hero,.pillars,.split{grid-template-columns:1fr}}
+@media (max-width:640px){header.top nav{flex-direction:column;align-items:stretch;height:auto;gap:0;padding:.55rem 16px .4rem}header.top ul{margin:.3rem -.5rem 0;gap:0;flex-wrap:wrap}header.top li a{padding:.3rem .45rem;font-size:13.5px}td:first-child{white-space:normal}}
 .facts{display:grid;grid-template-columns:9rem 1fr;gap:.5rem 1rem;margin:1.5rem 0}.facts dt{color:var(--muted)}.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}.tw{overflow-x:auto}
 .facts table{border-collapse:collapse;font-size:14px}.facts td,.facts th{border-bottom:1px solid var(--line);padding:.2rem .8rem .2rem 0;text-align:left}
 .cves{display:flex;flex-wrap:wrap;gap:.3rem .9rem;list-style:none;padding:0;font:14px ui-monospace,monospace}
 .alist{padding-left:1.1rem}.alist li{margin:.5rem 0}@media (max-width:560px){.facts{grid-template-columns:1fr;gap:0}.facts dd{margin-bottom:.6rem}}</style><!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "80f6571899284bf291a1308fcd194bde"}'></script><!-- End Cloudflare Web Analytics --></head>
 <body><header class="top"><nav aria-label="Site"><a class="brand" href="/">Am I affected?</a><ul>
-<li><a href="/#checks">Checks</a></li><li><a href="/#agents">Agents</a></li><li><a href="/#linux">Linux</a></li><li><a href="/#windows">Windows</a></li><li><a href="/advisories/" aria-current="page">Advisories</a></li><li><a href="/watchlist/">Watchlist</a></li><li><a href="/changelog/">Changelog</a></li><li><a href="https://github.com/abhay-avagama/security-inspector">GitHub</a></li>
+<li><a href="/#agents">Agents</a></li><li><a href="/#checks">Checks</a></li><li><a href="/#linux">Linux</a></li><li><a href="/#windows">Windows</a></li><li><a href="/advisories/" aria-current="page">Advisories</a></li><li><a href="/watchlist/">Watchlist</a></li><li><a href="/blog/">Research</a></li><li><a href="/changelog/">Changelog</a></li><li><a href="https://github.com/abhay-avagama/security-inspector">GitHub</a></li>
 </ul></nav></header>
 <main>
 <p class="muted"><a href="/advisories/">Advisories</a> · App</p>
