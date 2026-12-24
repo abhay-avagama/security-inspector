@@ -28,6 +28,12 @@ python3 secinspect.py --html report.html    # also write an HTML report
 python3 secinspect.py --no-update-check      # no downloads: use the last copies (offline/CI)
 ```
 
+Or as a coding-agent skill (Claude Code, Cursor, Codex, Gemini) via [skills/amiaffected/SKILL.md](skills/amiaffected/SKILL.md):
+
+```
+npx skills add abhay-avagama/security-inspector
+```
+
 Exit code is `1` if anything is affected, so it can fail a CI job.
 
 ## Staying current
