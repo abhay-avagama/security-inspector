@@ -113,6 +113,7 @@ footer{margin-top:3.5rem;padding-top:1.25rem;border-top:1px solid var(--line);fo
 <div class="cmd-box"><span id="cmd">curl -fsSL https://amiaffected.now/run | sh</span><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(()=>{this.textContent='Copied';setTimeout(()=>this.textContent='Copy',1600)})">Copy</button></div>
 <div class="hero-alt">
 <span>Skill: <code>npx skills add abhay-avagama/security-inspector</code></span>
+<a href="/sample-evidence.html">View sample audit pack</a>
 <a href="/run">Read the 30-line runner</a>
 <a href="https://github.com/abhay-avagama/security-inspector">Source on GitHub</a>
 </div>
@@ -209,7 +210,7 @@ footer{margin-top:3.5rem;padding-top:1.25rem;border-top:1px solid var(--line);fo
 <div class="card">
 <span class="kicker">1. Audit evidence in one file</span>
 <h3>CERT-In · SOC 2 · ISO 27001</h3>
-<p>Generates a print-ready HTML evidence pack with Ed25519 signature attestation, AI agent inventory, post-quantum readiness, and verified hash-chained <code>audit.jsonl</code> tail hash.</p>
+<p>Generates a print-ready HTML evidence pack with Ed25519 signature attestation, AI agent inventory, post-quantum readiness, and verified <code>audit.jsonl</code> tail hash. <a href="/sample-evidence.html">View sample pack</a>.</p>
 <pre>python3 secinspect.py \
   --evidence audit-2026-12.html</pre>
 </div>
@@ -221,11 +222,11 @@ footer{margin-top:3.5rem;padding-top:1.25rem;border-top:1px solid var(--line);fo
   --json org-report.json</pre>
 </div>
 <div class="card">
-<span class="kicker">3. PR gate &amp; drift alerts</span>
-<h3>Fail CI only on new issues</h3>
-<p>Drop <code>abhay-avagama/security-inspector@v1</code> into GitHub Actions with <code>fail-on: new</code>, or run <code>--watch</code> on servers to alert Slack/email only when posture changes.</p>
+<span class="kicker">3. Plug into SonarQube &amp; GitHub Security</span>
+<h3>PR gate + SARIF 2.1.0 export</h3>
+<p>Sits beside SonarQube, Harbor &amp; Dependabot. Export <code>--sarif</code> into GitHub Code Scanning, SonarQube (<code>sonar.sarifReportPaths</code>) or DefectDojo, and fail PRs only on new issues.</p>
 <pre>uses: abhay-avagama/security-inspector@v1
-with: { fail-on: new }</pre>
+with: { fail-on: new, sarif: out.sarif }</pre>
 </div>
 </div>
 </div>

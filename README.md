@@ -26,6 +26,7 @@ python3 secinspect.py ~/work ~/clients      # only search these folders for envs
 python3 secinspect.py --docker              # also look inside every local Docker image
 python3 secinspect.py --html report.html    # also write an HTML report
 python3 secinspect.py --evidence audit.html # print-ready compliance & audit evidence pack (CERT-In, SOC 2, ISO 27001)
+python3 secinspect.py --sarif results.sarif # SARIF 2.1.0 for GitHub Code Scanning, SonarQube, DefectDojo
 python3 secinspect.py --no-update-check      # no downloads: use the last copies (offline/CI)
 ```
 
