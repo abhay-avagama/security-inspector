@@ -1,5 +1,5 @@
 name: Am I affected? security check
-description: Checks a repository for backdoored or vulnerable pinned packages, risky agent skills and MCP configs, and .env files where agents work. Offline; nothing is sent.
+description: Offline coding-agent & supply-chain PR gate (MCP, skills, CLAUDE.md, secrets, KEV) with SARIF 2.1.0 output.
 author: Avagama Consulting
 branding:
   icon: shield
