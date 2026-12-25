@@ -224,7 +224,7 @@ footer{margin-top:3.5rem;padding-top:1.25rem;border-top:1px solid var(--line);fo
 <div class="card">
 <span class="kicker">3. Plug into SonarQube &amp; GitHub Security</span>
 <h3>PR gate + SARIF 2.1.0 export</h3>
-<p>Sits beside SonarQube, Harbor &amp; Dependabot. Export <code>--sarif</code> into GitHub Code Scanning, SonarQube (<code>sonar.sarifReportPaths</code>) or DefectDojo, and fail PRs only on new issues.</p>
+<p>Sits beside SonarQube, Harbor &amp; Dependabot. Listed on <a href="https://github.com/marketplace/actions/am-i-affected-security-check">GitHub Marketplace</a> — export <code>--sarif</code> into GitHub Code Scanning, SonarQube (<code>sonar.sarifReportPaths</code>) or DefectDojo, and fail PRs only on new issues.</p>
 <pre>uses: abhay-avagama/security-inspector@v1
 with: { fail-on: new, sarif: out.sarif }</pre>
 </div>
@@ -346,7 +346,7 @@ python secinspect.py --agents</pre>
 </div>
 </details>
 
-<footer>Built and maintained by <a href="https://avagama.co/services/?utm_source=amiaffected.now&amp;utm_medium=footer#security">Avagama Consulting</a>. MIT licensed. <a href="https://github.com/abhay-avagama/security-inspector">GitHub</a> · <a href="https://github.com/abhay-avagama/security-inspector/blob/main/SECURITY.md">Security policy</a> · <a href="/advisories/">Advisories</a> · <a href="/watchlist/">Watchlist</a> · <a href="/blog/">Research</a> · <a href="/changelog/">Changelog</a> (<a href="/changelog.xml">RSS</a>). Newer CVEs tracked via <a href="https://cve.now">cve.now</a>. Visits counted with <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>: no cookies, nothing about your machine.</footer>
+<footer>Built and maintained by <a href="https://avagama.co/services/?utm_source=amiaffected.now&amp;utm_medium=footer#security">Avagama Consulting</a>. MIT licensed. <a href="https://github.com/abhay-avagama/security-inspector">GitHub</a> · <a href="https://github.com/marketplace/actions/am-i-affected-security-check">GitHub Marketplace</a> · <a href="https://github.com/abhay-avagama/security-inspector/blob/main/SECURITY.md">Security policy</a> · <a href="/advisories/">Advisories</a> · <a href="/watchlist/">Watchlist</a> · <a href="/blog/">Research</a> · <a href="/changelog/">Changelog</a> (<a href="/changelog.xml">RSS</a>). Newer CVEs tracked via <a href="https://cve.now">cve.now</a>. Visits counted with <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>: no cookies, nothing about your machine.</footer>
 </main>
 <script>
 function pickDemo(i,btn){document.querySelectorAll('.demo-tabs button').forEach((b,idx)=>b.setAttribute('aria-selected',idx===i));document.querySelectorAll('.demo-pane').forEach((p,idx)=>p.classList.toggle('active',idx===i))}

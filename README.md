@@ -30,7 +30,7 @@ python3 secinspect.py --sarif results.sarif # SARIF 2.1.0 for GitHub Code Scanni
 python3 secinspect.py --no-update-check      # no downloads: use the last copies (offline/CI)
 ```
 
-Or as a coding-agent skill (Claude Code, Cursor, Codex, Gemini) via [skills/amiaffected/SKILL.md](skills/amiaffected/SKILL.md):
+Or as a coding-agent skill (Claude Code, Cursor, Codex, Gemini) via [skills/amiaffected/SKILL.md](skills/amiaffected/SKILL.md), or in CI via the [GitHub Actions Marketplace](https://github.com/marketplace/actions/am-i-affected-security-check) (`abhay-avagama/security-inspector@v1`):
 
 ```
 npx skills add abhay-avagama/security-inspector
