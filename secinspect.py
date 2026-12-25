@@ -4217,6 +4217,67 @@ def json_report(rows, root="", machine=None, agents=None, org=None, repos=None):
     return doc
 
 
+def sarif_report(rows, root="", org=None):
+    """SARIF 2.1.0 payload for --sarif FILE (GitHub Code Scanning, SonarQube sonar.sarifReportPaths, DefectDojo)."""
+    doc = json_report(rows, root=root, org=org)
+    rel_ver = (doc["tool"].get("advisories_released") or "0.0.0")[:10]
+    root_abs = os.path.abspath(root) if root else ""
+    rules_by_id, results = {}, []
+    for f in doc["findings"]:
+        if f["status"] not in ("AFFECTED", "REVIEW", "UNKNOWN"):
+            continue
+        rid = f["rule_id"]
+        if rid not in rules_by_id:
+            tags = ["security", f["evidence"]["source"]]
+            if f["exploited"]:
+                tags.append("exploited")
+            rules_by_id[rid] = {
+                "id": rid,
+                "name": re.sub(r"[^A-Za-z0-9]", "", f["item"].title()) or rid,
+                "shortDescription": {"text": f["item"]},
+                "helpUri": "https://amiaffected.now/advisories/",
+                "properties": {"tags": tags, "security-severity": "9.0" if f["exploited"] else ("7.5" if f["status"] == "AFFECTED" else "4.5")},
+            }
+        where = str(f["where"] or ".")
+        line_no = None
+        m_line = re.search(r"(?:,\s*line\s+|:)(\d+)\s*$", where)
+        if m_line:
+            line_no = max(1, int(m_line.group(1)))
+            where = where[:m_line.start()]
+        elif (m_fl := re.search(r"\bline\s+(\d+)\b", str(f["found"]))):
+            line_no = max(1, int(m_fl.group(1)))
+        where = re.sub(r"\s+\([^)]+\)$", "", where).strip() or "."
+        if root_abs and os.path.isabs(where):
+            try:
+                relp = os.path.relpath(where, root_abs)
+                if not relp.startswith(".."):
+                    where = relp
+            except ValueError:
+                pass
+        uri = where.replace("\\", "/").lstrip("/") or "."
+        phys = {"artifactLocation": {"uri": uri}}
+        if line_no:
+            phys["region"] = {"startLine": line_no}
+        msg = f"{f['item']}: {f['found']}" + (f" — {f['note']}" if f["note"] else "")
+        results.append({
+            "ruleId": rid,
+            "level": {"AFFECTED": "error", "REVIEW": "warning", "UNKNOWN": "note"}[f["status"]],
+            "message": {"text": msg},
+            "locations": [{"physicalLocation": phys}],
+            "partialFingerprints": {"primaryLocationLineHash": f["id"]},
+            "properties": {"status": f["status"], "exploited": f["exploited"], "advisories": f["advisories"], "source": f["evidence"]["source"]},
+        })
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "Am I affected?", "informationUri": "https://amiaffected.now",
+                                "semanticVersion": rel_ver, "rules": list(rules_by_id.values())}},
+            "results": results,
+        }],
+    }
+
+
 def org_main(args):
     """--org: the table (control characters stripped: paths come from other people's repos), then --json / --html if asked."""
     try:
@@ -4235,6 +4296,9 @@ def org_main(args):
     if args.json:
         json.dump(json_report(rows, org=args.org, repos=counts), open(args.json, "w"), indent=1)
         print(f"JSON written to {os.path.abspath(args.json)}", file=sys.stderr)
+    if getattr(args, "sarif", None):
+        json.dump(sarif_report(rows, org=args.org), open(args.sarif, "w"), indent=1)
+        print(f"SARIF written to {os.path.abspath(args.sarif)}", file=sys.stderr)
     if args.html:
         html_report(rows, args.html, subject=f"GitHub: {args.org}")
         print(f"Report written to {os.path.abspath(args.html)}", file=sys.stderr)
@@ -5262,6 +5326,7 @@ def main(argv):
     ap.add_argument("--evidence", metavar="FILE",
                     help="also write a print-ready HTML compliance & audit evidence pack (CERT-In, SOC 2, ISO 27001, agent inventory, audit log chain)")
     ap.add_argument("--json", metavar="FILE", help="also write the findings and the agent inventory as JSON")
+    ap.add_argument("--sarif", metavar="FILE", help="also write findings as SARIF 2.1.0 (for GitHub Code Scanning, SonarQube, DefectDojo)")
     ap.add_argument("--agents", action="store_true", help="also list every MCP server, skill, hook and agent permission setting "
                                                           "found: what it runs, whether it is pinned, and what was flagged")
     ap.add_argument("--watch", metavar="STATE_FILE",
@@ -5415,6 +5480,9 @@ def main(argv):
     if args.json:
         json.dump(json_report(rows, root=root, machine=platform.node(), agents=inventory), open(args.json, "w"), indent=1)
         print(f"JSON written to {os.path.abspath(args.json)}", file=sys.stderr)
+    if args.sarif:
+        json.dump(sarif_report(rows, root=root), open(args.sarif, "w"), indent=1)
+        print(f"SARIF written to {os.path.abspath(args.sarif)}", file=sys.stderr)
     if args.evidence:
         evidence_report(rows, args.evidence, root=root, machine=platform.node(), agents=inventory, log_path=log_path)
         print(f"Evidence pack written to {os.path.abspath(args.evidence)}", file=sys.stderr)

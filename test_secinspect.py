@@ -2855,6 +2855,34 @@ def test_evidence_pack():
         assert r.returncode == 0 and os.path.exists(cli_html) and "Security Audit Evidence Pack" in open(cli_html).read(), r.stderr
 
 
+def test_sarif_report():
+    import secinspect as si
+    rows = [
+        ("Vite dev server", "/repo/package-lock.json", "6.4.2", "AFFECTED", "upgrade to 6.4.6+"),
+        ("AI agent: secrets in reach", "/repo/app.py", "GitHub token, line 14", "REVIEW", "rotate key"),
+        ("AI agent: permissions", "/repo/.zshrc, line 3", "--dangerously-skip-permissions", "REVIEW", "asks"),
+        ("Node.js", "/opt/homebrew/bin/node", "26.15.0", "OK", ""),
+    ]
+    sarif = si.sarif_report(rows, root="/repo")
+    assert sarif["version"] == "2.1.0" and len(sarif["runs"]) == 1
+    run = sarif["runs"][0]
+    assert run["tool"]["driver"]["name"] == "Am I affected?"
+    assert len(run["results"]) == 3  # OK row excluded
+    r0, r1, r2 = run["results"]
+    assert r0["level"] == "error" and r0["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "package-lock.json"
+    assert r0["partialFingerprints"]["primaryLocationLineHash"].startswith("af-")
+    assert r1["level"] == "warning" and r1["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "app.py"
+    assert r1["locations"][0]["physicalLocation"]["region"]["startLine"] == 14
+    assert r2["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == ".zshrc"
+    assert r2["locations"][0]["physicalLocation"]["region"]["startLine"] == 3
+    with tempfile.TemporaryDirectory() as d:
+        empty = os.path.join(d, "e"); os.makedirs(empty)
+        out = os.path.join(d, "out.sarif")
+        p = subprocess.run([sys.executable, si.__file__, "--files-only", "--no-update-check", "--sarif", out, empty],
+                           capture_output=True, text=True)
+        assert p.returncode == 0 and json.load(open(out))["version"] == "2.1.0", p.stderr
+
+
 if __name__ == "__main__":
     test_fix()
     test_agent_update()
@@ -2913,4 +2941,5 @@ if __name__ == "__main__":
     test_multi_agent_hooks()
     test_hook_runtime_and_audit()
     test_evidence_pack()
+    test_sarif_report()
     print("ok")

@@ -20,6 +20,9 @@ inputs:
   html:
     description: Optional path for an HTML report (upload it with actions/upload-artifact)
     default: ""
+  sarif:
+    description: Optional path for a SARIF 2.1.0 file (upload to GitHub Code Scanning or SonarQube)
+    default: ""
 runs:
   using: composite
   steps:
@@ -29,6 +32,7 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
         DOCKER: ${{ inputs.docker }}
         HTML: ${{ inputs.html }}
+        SARIF: ${{ inputs.sarif }}
         BASE_SHA: ${{ inputs.base || github.event.pull_request.base.sha }}
       run: |
         set +e
@@ -36,6 +40,7 @@ runs:
         args=(--files-only --no-update-check)
         [ "$DOCKER" = "true" ] && args+=(--docker)
         [ -n "$HTML" ] && args+=(--html "$HTML")
+        [ -n "$SARIF" ] && args+=(--sarif "$SARIF")
         # fail-on: new, in a pull request: scan the commit it merges into first, in a folder of its own, so only what the
         # pull request adds is marked NEW. On any other event, or if that commit can't be fetched, it behaves as "affected".
         if [ "$FAIL_ON" = "new" ] && [ -n "$BASE_SHA" ]; then
