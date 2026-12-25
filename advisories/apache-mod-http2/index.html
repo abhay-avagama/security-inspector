@@ -4,26 +4,32 @@
 <title>Am I affected by Apache mod_http2? · Am I affected?</title>
 <meta name="description" content="Check whether Apache mod_http2 on your machine is affected by CVE-2026-57941. One command checks it; nothing to install.">
 <link rel="canonical" href="https://amiaffected.now/advisories/apache-mod-http2/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
 <style>
-:root{--bg:#f8fafc;--surface:#ffffff;--fg:#0f172a;--muted:#475569;--line:#e2e8f0;--code:#f1f5f9;--accent:#2563eb;--accent-soft:#eff6ff;--ok:#16a34a;--warn:#d97706;--bad:#dc2626;--hero-bg:#090d16;--hero-surface:#111827;--hero-fg:#f8fafc;--hero-muted:#94a3b8;--hero-line:#1e293b}
+@font-face{font-family:"Space Grotesk";src:url("/assets/fonts/space-grotesk.woff2") format("woff2");font-weight:300 700;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("/assets/fonts/inter.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url("/assets/fonts/jetbrains-mono.woff2") format("woff2");font-weight:100 800;font-style:normal;font-display:swap}
+:root{--bg:#f8fafc;--surface:#ffffff;--fg:#0f172a;--muted:#475569;--line:#e2e8f0;--code:#f1f5f9;--accent:#2563eb;--accent-soft:#eff6ff;--ok:#16a34a;--warn:#d97706;--bad:#dc2626;--hero-bg:#090d16;--hero-surface:#111827;--hero-fg:#f8fafc;--hero-muted:#94a3b8;--hero-line:#1e293b;--font-display:"Space Grotesk",ui-sans-serif,system-ui,-apple-system,sans-serif;--font-body:"Inter",ui-sans-serif,system-ui,-apple-system,sans-serif;--font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
 @media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--surface:#111827;--fg:#f1f5f9;--muted:#94a3b8;--line:#1e293b;--code:#0f172a;--accent:#60a5fa;--accent-soft:#172554;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--fg);font:15.5px/1.65 var(--font-body);-webkit-font-smoothing:antialiased}
 main{max-width:66rem;margin:0 auto;padding:2.5rem 20px 4.5rem}
-h1{font-size:clamp(2.1rem,4.6vw,3.35rem);line-height:1.06;margin:0 0 1rem;letter-spacing:-.035em;font-weight:800}
-h2{font-size:1.5rem;line-height:1.2;margin:3.5rem 0 .6rem;letter-spacing:-.025em;font-weight:750}
-h3{font-size:1.05rem;line-height:1.3;margin:0 0 .35rem;font-weight:700}
+h1{font-family:var(--font-display);font-size:clamp(2.2rem,4.8vw,3.45rem);line-height:1.04;margin:0 0 1.05rem;letter-spacing:-.04em;font-weight:700}
+h2{font-family:var(--font-display);font-size:1.55rem;line-height:1.18;margin:3.5rem 0 .6rem;letter-spacing:-.03em;font-weight:700}
+h3{font-family:var(--font-display);font-size:1.08rem;line-height:1.25;margin:0 0 .35rem;letter-spacing:-.015em;font-weight:650}
 p,li{color:var(--fg)}
 .muted{color:var(--muted)}
 a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:2px}
 a:hover{text-decoration-thickness:2px}
-pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:.95rem 1.1rem;overflow-x:auto;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;margin:.75rem 0}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:.88em;background:var(--code);padding:.1em .32em;border-radius:4px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:.95rem 1.1rem;overflow-x:auto;font:13px/1.6 var(--font-mono);margin:.75rem 0}
+code{font-family:var(--font-mono);font-size:.86em;background:var(--code);padding:.1em .32em;border-radius:4px}
 pre code{background:none;padding:0;font-size:inherit}
 
 header.top{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--hero-bg) 92%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--hero-line)}
 header.top nav{max-width:66rem;margin:0 auto;padding:0 20px;display:flex;align-items:center;gap:1rem;height:3.5rem}
-header.top .brand{font-weight:800;color:var(--hero-fg);text-decoration:none;white-space:nowrap;letter-spacing:-.02em;font-size:16px}
+header.top .brand{display:inline-flex;align-items:center;gap:.55rem;font-family:var(--font-display);font-weight:700;color:var(--hero-fg);text-decoration:none;white-space:nowrap;letter-spacing:-.025em;font-size:16.5px}
+header.top .brand svg.logo{width:22px;height:22px;flex-shrink:0}
 header.top ul{display:flex;gap:.2rem;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none}
 header.top ul::-webkit-scrollbar{display:none}
 header.top li a{display:block;padding:.35rem .55rem;border-radius:6px;font-size:14px;color:var(--hero-muted);text-decoration:none;white-space:nowrap}
@@ -37,24 +43,24 @@ h2[id]{scroll-margin-top:4.5rem}
 .hero-lead{font-size:1.1rem;line-height:1.55;color:var(--hero-muted);margin:0 0 1.5rem;max-width:52ch}
 .hero-band code{background:rgba(255,255,255,.08);color:#e2e8f0}
 .hero-band a{color:#93c5fd}
-.cmd-box{position:relative;background:#020617;border:1px solid #334155;border-radius:10px;padding:.95rem 5.2rem .95rem 1.1rem;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#f8fafc;overflow-x:auto;box-shadow:0 0 0 1px rgba(59,130,246,.2)}
-.cmd-box button{position:absolute;top:50%;right:.6rem;transform:translateY(-50%);background:#2563eb;color:#fff;border:0;border-radius:6px;padding:.42rem .85rem;font:600 13px ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+.cmd-box{position:relative;background:#020617;border:1px solid #334155;border-radius:10px;padding:.95rem 5.2rem .95rem 1.1rem;font:13.5px/1.5 var(--font-mono);color:#f8fafc;overflow-x:auto;box-shadow:0 0 0 1px rgba(59,130,246,.2)}
+.cmd-box button{position:absolute;top:50%;right:.6rem;transform:translateY(-50%);background:#2563eb;color:#fff;border:0;border-radius:6px;padding:.42rem .85rem;font:600 13px var(--font-body);cursor:pointer}
 .cmd-box button:hover{background:#1d4ed8}
 .hero-alt{display:flex;flex-wrap:wrap;gap:.6rem 1.1rem;align-items:center;margin:.85rem 0 0;font-size:13.5px;color:var(--hero-muted)}
 .trust-row{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.35rem 0 0}
-.pill-dark{font:12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cbd5e1;background:rgba(255,255,255,.05);border:1px solid var(--hero-line);padding:.38rem .6rem;border-radius:99px}
+.pill-dark{font:11.5px/1 var(--font-mono);color:#cbd5e1;background:rgba(255,255,255,.05);border:1px solid var(--hero-line);padding:.4rem .65rem;border-radius:99px}
 .pill-dark b{color:#fff}
 
 .demo{background:#020617;border:1px solid #1e293b;border-radius:12px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.45)}
 .demo-tabs{display:flex;border-bottom:1px solid #1e293b;background:#0b1220}
-.demo-tabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;color:#94a3b8;padding:.65rem .5rem;font:600 12px ui-sans-serif,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.demo-tabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;color:#94a3b8;padding:.65rem .5rem;font:600 12px var(--font-body);cursor:pointer;white-space:nowrap}
 .demo-tabs button[aria-selected="true"]{color:#fff;border-bottom-color:#3b82f6;background:#020617}
-.demo-pane{display:none;padding:1.05rem 1.1rem;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#e2e8f0;white-space:pre;overflow-x:auto;min-height:15.5rem}
+.demo-pane{display:none;padding:1.05rem 1.1rem;font:11.8px/1.62 var(--font-mono);color:#e2e8f0;white-space:pre;overflow-x:auto;min-height:15.5rem}
 .demo-pane.active{display:block}
 .t-dim{color:#64748b} .t-bad{color:#f87171;font-weight:700} .t-warn{color:#fbbf24;font-weight:700} .t-ok{color:#4ade80;font-weight:700} .t-cmd{color:#60a5fa}
 
 .metrics{max-width:66rem;margin:0 auto;padding:1.25rem 20px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem;border-top:1px solid var(--hero-line)}
-.metric b{display:block;font-size:1.45rem;font-weight:800;color:#fff;letter-spacing:-.02em}
+.metric b{display:block;font-family:var(--font-display);font-size:1.55rem;font-weight:700;color:#fff;letter-spacing:-.03em}
 .metric span{font-size:13px;color:var(--hero-muted)}
 
 .role-wrap{margin:1.25rem 0 2.5rem}
@@ -103,7 +109,7 @@ footer{margin-top:3.5rem;padding-top:1.25rem;border-top:1px solid var(--line);fo
 .facts table{border-collapse:collapse;font-size:14px}.facts td,.facts th{border-bottom:1px solid var(--line);padding:.2rem .8rem .2rem 0;text-align:left}
 .cves{display:flex;flex-wrap:wrap;gap:.3rem .9rem;list-style:none;padding:0;font:14px ui-monospace,monospace}
 .alist{padding-left:1.1rem}.alist li{margin:.5rem 0}@media (max-width:560px){.facts{grid-template-columns:1fr;gap:0}.facts dd{margin-bottom:.6rem}}</style><!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "80f6571899284bf291a1308fcd194bde"}'></script><!-- End Cloudflare Web Analytics --></head>
-<body><header class="top"><nav aria-label="Site"><a class="brand" href="/">Am I affected?</a><ul>
+<body><header class="top"><nav aria-label="Site"><a class="brand" href="/"><svg class="logo" viewBox="0 0 32 32" width="22" height="22" fill="none" aria-hidden="true"><path d="M16 2.2L27.5 6.4V15.4C27.5 22.3 22.6 27.6 16 29.8C9.4 27.6 4.5 22.3 4.5 15.4V6.4L16 2.2Z" fill="#090d16" stroke="#3b82f6" stroke-width="2.2" stroke-linejoin="round"/><path d="M10.5 12.2L15.1 16L10.5 19.8" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.8 19.8H21.8" stroke="#4ade80" stroke-width="2.5" stroke-linecap="round"/></svg>Am I affected?</a><ul>
 <li><a href="/#agents">Agents</a></li><li><a href="/#checks">Checks</a></li><li><a href="/#linux">Linux</a></li><li><a href="/#windows">Windows</a></li><li><a href="/advisories/" aria-current="page">Advisories</a></li><li><a href="/watchlist/">Watchlist</a></li><li><a href="/blog/">Research</a></li><li><a href="/changelog/">Changelog</a></li><li><a href="https://github.com/abhay-avagama/security-inspector">GitHub</a></li>
 </ul></nav></header>
 <main>

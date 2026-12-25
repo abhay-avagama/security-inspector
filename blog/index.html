@@ -4,25 +4,32 @@
 <title>Research &amp; security maintenance notes · Am I affected?</title>
 <meta name="description" content="Empirical research reports and practical security maintenance notes from Am I affected? and Avagama Consulting.">
 <link rel="canonical" href="https://amiaffected.now/blog/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:title" content="Research &amp; security maintenance notes">
 <meta property="og:description" content="Empirical research reports and practical security maintenance notes from Am I affected? and Avagama Consulting.">
 <meta property="og:url" content="https://amiaffected.now/blog/">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "CollectionPage", "headline": "Research & security maintenance notes", "url": "https://amiaffected.now/blog/", "publisher": {"@type": "Organization", "name": "Avagama Consulting"}}</script>
 <style>
-:root{--bg:#f8fafc;--surface:#ffffff;--fg:#0f172a;--muted:#475569;--line:#e2e8f0;--code:#f1f5f9;--accent:#2563eb;--hero-bg:#090d16;--hero-fg:#f8fafc;--hero-muted:#94a3b8;--hero-line:#1e293b}
+@font-face{font-family:"Space Grotesk";src:url("/assets/fonts/space-grotesk.woff2") format("woff2");font-weight:300 700;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("/assets/fonts/inter.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url("/assets/fonts/jetbrains-mono.woff2") format("woff2");font-weight:100 800;font-style:normal;font-display:swap}
+:root{--bg:#f8fafc;--surface:#ffffff;--fg:#0f172a;--muted:#475569;--line:#e2e8f0;--code:#f1f5f9;--accent:#2563eb;--hero-bg:#090d16;--hero-fg:#f8fafc;--hero-muted:#94a3b8;--hero-line:#1e293b;--font-display:"Space Grotesk",ui-sans-serif,system-ui,-apple-system,sans-serif;--font-body:"Inter",ui-sans-serif,system-ui,-apple-system,sans-serif;--font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
 @media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--surface:#111827;--fg:#f1f5f9;--muted:#94a3b8;--line:#1e293b;--code:#0f172a;--accent:#60a5fa}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--fg);font:15.5px/1.65 var(--font-body);-webkit-font-smoothing:antialiased}
 header.top{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--hero-bg) 92%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--hero-line)}
 header.top nav{max-width:66rem;margin:0 auto;padding:0 20px;display:flex;align-items:center;gap:1rem;height:3.5rem}
-header.top .brand{font-weight:800;color:var(--hero-fg);text-decoration:none;white-space:nowrap;letter-spacing:-.02em;font-size:16px}
+header.top .brand{display:inline-flex;align-items:center;gap:.55rem;font-family:var(--font-display);font-weight:700;color:var(--hero-fg);text-decoration:none;white-space:nowrap;letter-spacing:-.025em;font-size:16.5px}
+header.top .brand svg.logo{width:22px;height:22px;flex-shrink:0}
 header.top ul{display:flex;gap:.2rem;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none}
 header.top ul::-webkit-scrollbar{display:none}
 header.top li a{display:block;padding:.35rem .55rem;border-radius:6px;font-size:14px;color:var(--hero-muted);text-decoration:none;white-space:nowrap}
 header.top li a:hover,header.top li a[aria-current]{color:var(--hero-fg);background:rgba(255,255,255,.08)}
 header.top li a[aria-current]{font-weight:600}
 main{max-width:48rem;margin:0 auto;padding:2.5rem 20px 4.5rem}
-h1{font-size:clamp(1.9rem,4vw,2.6rem);line-height:1.1;margin:0 0 .6rem;letter-spacing:-.03em;font-weight:750}
+h1{font-family:var(--font-display);font-size:clamp(1.9rem,4vw,2.65rem);line-height:1.08;margin:0 0 .6rem;letter-spacing:-.035em;font-weight:700}
 .lead{color:var(--muted);margin:0 0 2rem;max-width:64ch}
 a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:2px}
 a:hover{text-decoration-thickness:2px}
@@ -37,7 +44,7 @@ footer{margin-top:3.5rem;padding-top:1.25rem;border-top:1px solid var(--line);fo
 @media (max-width:640px){header.top nav{flex-direction:column;align-items:stretch;height:auto;gap:0;padding:.55rem 16px .4rem}header.top ul{margin:.3rem -.5rem 0;gap:0;flex-wrap:wrap}header.top li a{padding:.3rem .45rem;font-size:13.5px}}
 </style>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "80f6571899284bf291a1308fcd194bde"}'></script><!-- End Cloudflare Web Analytics --></head>
-<body><header class="top"><nav aria-label="Site"><a class="brand" href="/">Am I affected?</a><ul>
+<body><header class="top"><nav aria-label="Site"><a class="brand" href="/"><svg class="logo" viewBox="0 0 32 32" width="22" height="22" fill="none" aria-hidden="true"><path d="M16 2.2L27.5 6.4V15.4C27.5 22.3 22.6 27.6 16 29.8C9.4 27.6 4.5 22.3 4.5 15.4V6.4L16 2.2Z" fill="#090d16" stroke="#3b82f6" stroke-width="2.2" stroke-linejoin="round"/><path d="M10.5 12.2L15.1 16L10.5 19.8" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.8 19.8H21.8" stroke="#4ade80" stroke-width="2.5" stroke-linecap="round"/></svg>Am I affected?</a><ul>
 <li><a href="/#agents">Agents</a></li><li><a href="/#checks">Checks</a></li><li><a href="/#linux">Linux</a></li><li><a href="/#windows">Windows</a></li><li><a href="/advisories/">Advisories</a></li><li><a href="/watchlist/">Watchlist</a></li><li><a href="/blog/" aria-current="page">Research</a></li><li><a href="/changelog/">Changelog</a></li><li><a href="https://github.com/abhay-avagama/security-inspector">GitHub</a></li>
 </ul></nav></header>
 <main>

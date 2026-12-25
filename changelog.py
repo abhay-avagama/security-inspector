@@ -46,6 +46,8 @@ def render(entries):
 <title>Changelog · Am I affected?</title>
 <meta name="description" content="Every check added to Am I affected?, newest first, with the date it went live.">
 <link rel="canonical" href="{SITE}/changelog/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="alternate" type="application/rss+xml" title="Am I affected? changelog" href="{SITE}/changelog.xml">
 <style>{STYLE}.log{{padding-left:1.1rem}}.log li{{margin:.6rem 0}}.log a{{font:13px ui-monospace,monospace;text-decoration:none}}</style>{BEACON}</head>
 <body>{nav("/changelog/")}
@@ -130,7 +132,7 @@ def advisory_pages():
     foot = (f'<footer>Built and maintained by <a href="https://avagama.co/services/?utm_source=amiaffected.now&amp;utm_medium=footer#security">Avagama Consulting</a>, '
             f'who also test agents and MCP servers for security. Generated from <a href="/advisories.json">advisories.json</a>, the same data the tool reads.</footer>')
     head = lambda title, desc, path: (f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-                                      f'<title>{e(title)}</title>\n<meta name="description" content="{e(desc)}">\n<link rel="canonical" href="{SITE}{path}">\n'
+                                      f'<title>{e(title)}</title>\n<meta name="description" content="{e(desc)}">\n<link rel="canonical" href="{SITE}{path}">\n<link rel="icon" href="/favicon.svg" type="image/svg+xml">\n<link rel="icon" href="/favicon.ico" sizes="any">\n'
                                       f'<style>{STYLE}{css}</style>{BEACON}</head>\n<body>{nav("/advisories/")}\n<main>\n')
     run = '<pre><code>curl -fsSL https://amiaffected.now/run | sh</code></pre>'
     def title_name(a):  # "WordPress: s2Member" reads better in a search result as "the s2Member WordPress plugin"
@@ -243,6 +245,8 @@ h2{font-size:1.35rem;margin:3rem 0 .25rem;letter-spacing:-.01em}h2+p{margin-top:
 <title>Agent watchlist · Am I affected?</title>
 <meta name="description" content="Agent skills, MCP servers and extensions that a named source has flagged, what the tool reports for each, and what to do.">
 <link rel="canonical" href="{SITE}/watchlist/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
 <style>{STYLE}{css}</style>{BEACON}</head>
 <body>{nav("/watchlist/")}
 <main>
