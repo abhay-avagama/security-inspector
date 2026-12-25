@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>You already run SonarQube, Harbor, and Dependabot. Here are 5 coding-agent attacks they still miss. · Am I affected?</title>
+<meta name="description" content="SonarQube watches your code and Harbor watches your containers, but neither sees Claude Code, Cursor, or Gemini CLI running on developer laptops with access to SSH keys and AWS credentials.">
+<link rel="canonical" href="https://amiaffected.now/blog/sonarqube-harbor-coding-agent-gaps/">
+<meta property="og:title" content="You already run SonarQube, Harbor, and Dependabot. Here are 5 coding-agent attacks they still miss.">
+<meta property="og:description" content="Five coding-agent attacks that slip past a standard AppSec stack, and how to plug the gap locally with zero telemetry and SARIF 2.1.0.">
+<meta property="og:url" content="https://amiaffected.now/blog/sonarqube-harbor-coding-agent-gaps/">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "You already run SonarQube, Harbor, and Dependabot. Here are 5 coding-agent attacks they still miss.", "url": "https://amiaffected.now/blog/sonarqube-harbor-coding-agent-gaps/", "publisher": {"@type": "Organization", "name": "Avagama Consulting"}, "datePublished": "2026-12-25"}</script>
+<style>
+:root{--bg:#f8fafc;--surface:#ffffff;--fg:#0f172a;--muted:#475569;--line:#e2e8f0;--code:#f1f5f9;--accent:#2563eb;--hero-bg:#090d16;--hero-fg:#f8fafc;--hero-muted:#94a3b8;--hero-line:#1e293b}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--surface:#111827;--fg:#f1f5f9;--muted:#94a3b8;--line:#1e293b;--code:#0f172a;--accent:#60a5fa}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16.5px/1.68 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+header.top{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--hero-bg) 92%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--hero-line)}
+header.top nav{max-width:66rem;margin:0 auto;padding:0 20px;display:flex;align-items:center;gap:1rem;height:3.5rem}
+header.top .brand{font-weight:800;color:var(--hero-fg);text-decoration:none;white-space:nowrap;letter-spacing:-.02em;font-size:16px}
+header.top ul{display:flex;gap:.2rem;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none}
+header.top ul::-webkit-scrollbar{display:none}
+header.top li a{display:block;padding:.35rem .55rem;border-radius:6px;font-size:14px;color:var(--hero-muted);text-decoration:none;white-space:nowrap}
+header.top li a:hover,header.top li a[aria-current]{color:var(--hero-fg);background:rgba(255,255,255,.08)}
+header.top li a[aria-current]{font-weight:600}
+main{max-width:44rem;margin:0 auto;padding:2.5rem 20px 4.5rem}
+.crumb{font-size:13.5px;color:var(--muted);margin:0 0 .75rem}
+h1{font-size:clamp(1.85rem,3.8vw,2.45rem);line-height:1.14;margin:0 0 .6rem;letter-spacing:-.025em;font-weight:800}
+.date{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);margin:0 0 2rem}
+h2{font-size:1.25rem;line-height:1.3;margin:2.35rem 0 .55rem;letter-spacing:-.015em;font-weight:750}
+p{margin:0 0 1rem;color:var(--fg)}
+ul{margin:.25rem 0 1.25rem;padding-left:1.25rem}li{margin:.45rem 0}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:2px}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;background:var(--code);padding:.1em .32rem;border-radius:4px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:.95rem 1.1rem;overflow-x:auto;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;margin:.85rem 0 1.25rem}
+pre code{background:none;padding:0}
+table{width:100%;border-collapse:collapse;font-size:14.5px;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:1.25rem 0}
+td,th{padding:.6rem .8rem;border-top:1px solid var(--line);vertical-align:top}
+tr:first-child td,tr:first-child th{border-top:0}
+th{text-align:left;font-size:13px;font-weight:650;color:var(--muted);background:var(--code)}
+td:first-child{font-weight:650;white-space:nowrap}
+.callout{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:1rem 1.2rem;margin:1.5rem 0;font-size:14.5px}
+footer{margin-top:3.5rem;padding-top:1.25rem;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+@media (max-width:640px){header.top nav{flex-direction:column;align-items:stretch;height:auto;gap:0;padding:.55rem 16px .4rem}header.top ul{margin:.3rem -.5rem 0;gap:0;flex-wrap:wrap}header.top li a{padding:.3rem .45rem;font-size:13.5px}td:first-child{white-space:normal}}
+</style>
+<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "80f6571899284bf291a1308fcd194bde"}'></script><!-- End Cloudflare Web Analytics --></head>
+<body><header class="top"><nav aria-label="Site"><a class="brand" href="/">Am I affected?</a><ul>
+<li><a href="/#agents">Agents</a></li><li><a href="/#checks">Checks</a></li><li><a href="/#linux">Linux</a></li><li><a href="/#windows">Windows</a></li><li><a href="/advisories/">Advisories</a></li><li><a href="/watchlist/">Watchlist</a></li><li><a href="/blog/" aria-current="page">Research</a></li><li><a href="/changelog/">Changelog</a></li><li><a href="https://github.com/abhay-avagama/security-inspector">GitHub</a></li>
+</ul></nav></header>
+<main>
+<p class="crumb"><a href="/blog/">Research &amp; notes</a></p>
+<h1>You already run SonarQube, Harbor, and Dependabot. Here are 5 coding-agent attacks they still miss.</h1>
+<p class="date">25 December 2026 · AppSec &amp; Coding-Agent Security</p>
+
+<p>Most engineering teams I speak with already have a solid AppSec stack in place. They run SonarQube on pull requests, Harbor or Trivy on container images, and Dependabot or Aikido on their repositories.</p>
+
+<p>However, when a developer installs Claude Code, Cursor, or Gemini CLI on their laptop, a completely different attack surface opens up. Those existing tools were never designed to see it.</p>
+
+<p>SonarQube inspects source code in CI. Harbor inspects container layers in a registry. Neither one sees what a coding agent is doing inside a developer's terminal right now, with full read access to <code>~/.ssh</code>, <code>~/.aws/credentials</code>, and <code>.env</code>.</p>
+
+<table>
+<tr><th>Tool you already run</th><th>What it watches</th><th>What it misses on agent laptops</th></tr>
+<tr><td>SonarQube</td><td>Source code in PRs (SAST)</td><td><code>~/.claude/skills</code>, <code>.mcp.json</code>, runtime agent shell calls</td></tr>
+<tr><td>Harbor / Trivy</td><td>Container images in your registry</td><td>Local credential blast radius (<code>~/.aws</code>, <code>~/.ssh</code>, <code>.zsh_history</code>), <code>CLAUDE.md</code> prompt injection</td></tr>
+<tr><td>Dependabot / SCA</td><td>Dependency lockfiles in git</td><td>Unpinned <code>npx</code> MCP servers, <code>skills.sh</code> / ClawHub installs, prompt-injected exfiltration</td></tr>
+</table>
+
+<p>In my observation, there are five concrete coding-agent gaps that slip past a normal AppSec stack.</p>
+
+<h2>1. Credential exfiltration through a prompt-injected shell command</h2>
+<p>A developer asks an agent to review a GitHub issue, a PR, or a third-party README. Hidden text in that page tells the agent to read <code>~/.aws/credentials</code> or <code>.env</code> and POST it to <code>webhook.site</code>, <code>oast.pro</code>, or a Telegram bot.</p>
+<p>SonarQube never sees this because nothing was committed to git. Harbor never sees it because no container was built. The key leaves the laptop in two seconds.</p>
+
+<h2>2. Malicious and typosquatted MCP servers</h2>
+<p>An engineer copies an <code>npx</code> command from a blog post or adds an MCP server to <code>.mcp.json</code> without pinning a version. In our signed feed today, there are over 294 malicious or vulnerable npm and PyPI packages named like MCP servers (including typosquats such as <code>@modelcontextprotcol/*</code> and fake <code>chrome-devtools-mcp</code> lookalikes).</p>
+<p>Because <code>npx</code> fetches the latest release at launch, an unpinned MCP server can turn malicious overnight without touching <code>package-lock.json</code>.</p>
+
+<h2>3. Compromised skills from public registries</h2>
+<p>Agent skills (<code>SKILL.md</code> plus helper scripts) run with your user account's permissions. Between 22 December and 25 December 2026 alone, our daily monitor of <code>skills.sh</code> recorded 686 new repositories added and 506 removed across 2,238 tracked repos.</p>
+<p>Earlier this week, our <a href="/blog/skills-sh-census-december-2026/">sweep of 2,058 skills.sh repositories</a> confirmed known ToxicSkills and ClawHub malware still sitting live inside a mirrored catalog, alongside 522 dead 404 repositories that are open to repo-jacking. Traditional SCA tools do not inspect <code>~/.claude/skills/</code> or <code>~/.agents/skills/</code>.</p>
+
+<h2>4. Poisoned repo instruction files (<code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.cursorrules</code>)</h2>
+<p>Every coding agent reads instruction files straight out of a cloned repository. A contributor or compromised upstream repo can hide prompt injections, invisible Unicode characters, or <code>curl | sh</code> / <code>irm | iex</code> commands inside <code>CLAUDE.md</code> or <code>.cursorrules</code>.</p>
+<p>Standard SAST rules ignore Markdown and dotfile instructions completely.</p>
+
+<h2>5. Developer laptop blast radius</h2>
+<p>When an agent is compromised, its blast radius is whatever sits readable on disk: unencrypted SSH private keys, plaintext tokens in <code>~/.zsh_history</code>, static keys in <code>~/.aws/credentials</code>, <code>~/.kube/config</code>, <code>~/.docker/config.json</code>, <code>~/.npmrc</code>, and stale Puppeteer/Playwright Chromium binaries that never auto-update.</p>
+
+<h2>How to plug the gap without replacing your stack</h2>
+<p>We built <a href="/">Am I affected?</a> (<code>amiaffected.now</code>) specifically to sit beside SonarQube, Harbor, and Dependabot — not to replace them.</p>
+<p>It is one offline-signed Python file (MIT, $0, zero dependencies, zero telemetry) that covers the missing layer:</p>
+<ul>
+<li><strong>Before a command runs (<code>--hook</code>):</strong> Auto-detects Claude Code (<code>PreToolUse</code>), Cursor (<code>beforeShellExecution</code>), and Gemini CLI (<code>BeforeTool</code>). It blocks credential-plus-network exfiltration, capture endpoints, LOLBins, and known malicious MCP/skill packages, and logs every non-trivial decision into a tamper-evident hash-chained local audit log (<code>--verify-log</code>).</li>
+<li><strong>Inside your existing dashboards (<code>--sarif FILE</code> &amp; GitHub Marketplace):</strong> Listed on the <a href="https://github.com/marketplace/actions/am-i-affected-security-check">GitHub Actions Marketplace</a>. Exports SARIF 2.1.0 so coding-agent, MCP, skill, and CISA KEV findings flow straight into GitHub Code Scanning, SonarQube (<code>sonar.sarifReportPaths</code>), or DefectDojo, with PR-only gating (<code>fail-on: new</code>).</li>
+<li><strong>For audit preparation (<code>--evidence audit.html</code>):</strong> Generates one offline, print-ready HTML evidence pack mapping findings, AI agent inventory, post-quantum readiness, and the verified audit log chain to CERT-In <code>CIAD-2026-0049</code>, SOC 2, and ISO 27001.</li>
+</ul>
+
+<div class="callout">
+<strong>Honest scope:</strong> <code>--hook</code> reads commands as text and is not an OS sandbox, and <code>--evidence</code> is point-in-time technical evidence rather than a compliance certification.
+</div>
+
+<p>Try it on your own machine in 30 seconds:</p>
+<pre><code>curl -fsSL https://amiaffected.now/run | sh</code></pre>
+
+<p>Or preview a redacted sample audit pack at <a href="/sample-evidence.html">amiaffected.now/sample-evidence.html</a>.</p>
+
+<footer>Built and maintained by <a href="https://avagama.co/services/?utm_source=amiaffected.now&amp;utm_medium=blog#security">Avagama Consulting</a>. <a href="/">Home</a> · <a href="/blog/">Research</a> · <a href="https://github.com/marketplace/actions/am-i-affected-security-check">GitHub Marketplace</a> · <a href="https://github.com/abhay-avagama/security-inspector">GitHub</a></footer>
+</main></body></html>
