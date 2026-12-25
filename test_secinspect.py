@@ -28,8 +28,8 @@ def test_versions():
     assert by_branch((8, 1, 99), PHP, 2)[0] == "AFFECTED"  # end-of-life
     assert by_branch((8, 6, 0), PHP, 2)[0] == "UNKNOWN"
     assert status("PHP", (7, 4, 33)) == "AFFECTED"
-    assert status("PHP", (8, 2, 35)) == "AFFECTED" and status("PHP", (8, 5, 12)) == "AFFECTED"  # 19 Nov releases
-    assert status("PHP", (8, 2, 36)) == "OK" and status("PHP", (8, 5, 13)) == "OK" and status("PHP", (8, 6, 0)) == "OK"
+    assert status("PHP", (8, 2, 36)) == "AFFECTED" and status("PHP", (8, 5, 13)) == "AFFECTED" and status("PHP", (8, 6, 0)) == "AFFECTED"  # 17 Dec releases
+    assert status("PHP", (8, 2, 37)) == "OK" and status("PHP", (8, 5, 14)) == "OK" and status("PHP", (8, 6, 1)) == "OK"
     assert status("PHP", (8, 1, 34)) == "AFFECTED"  # no fix on 8.1
     assert "restart" in version_status(ADV["PHP"], (8, 5, 11))[1]
     assert status("Node.js", (26, 7, 0)) == "AFFECTED"
@@ -221,8 +221,8 @@ def test_distro():
     assert st(php, "ubuntu:22.04", "8.1.2-1ubuntu2.29") == "OK" and st(php, "debian:12", "8.2.35-1~deb12u1") == "AFFECTED"
     assert st(php, "el:9", "8.0.30-8.el9_9.1") == "AFFECTED" and st(php, "el:9", "8.0.30-8.el9_9.2") == "OK"
     # deb.sury.org and RHEL module streams carry upstream versions: the upstream rule
-    assert st(php, "ubuntu:24.04", "8.3.37-1+ubuntu24.04.1+deb.sury.org+1") == "OK" and st(php, "ubuntu:24.04", "8.4.27-1+ubuntu24.04.1+deb.sury.org+1") == "AFFECTED"
-    assert st(php, "el:9", "8.2.36-1.module+el9.9.0+25365+396707ba") == "OK" and st(php, "el:10", "8.3.36-1.el10_2") == "AFFECTED"
+    assert st(php, "ubuntu:24.04", "8.3.38-1+ubuntu24.04.1+deb.sury.org+1") == "OK" and st(php, "ubuntu:24.04", "8.4.28-1+ubuntu24.04.1+deb.sury.org+1") == "AFFECTED"
+    assert st(php, "el:9", "8.2.37-1.module+el9.9.0+25365+396707ba") == "OK" and st(php, "el:10", "8.3.37-1.el10_2") == "AFFECTED"
     assert "skip_prefixes" in ADV["PHP"]  # so /usr/bin/php isn't also judged by its version alone
     # vendor-only software
     assert st("MongoDB", None, "8.0.31") == "AFFECTED" and st("MongoDB", "ubuntu:24.04", "8.0.32") == "OK"
@@ -280,8 +280,8 @@ def test_queue_dec16():
     lt = lambda a, b: nums(a) < nums(b)  # as in test_distro
     DIST = {a["name"]: a for a in ADVISORIES["distro"]}
     st = lambda name, rel, v, src="": distro_status(DIST[name], rel, v, src, lt)[0]
-    # Node.js 9 Dec: 22.24.0 / 24.24.0 / 26.15.0; 20 is end of life
-    assert [status("Node.js", v) for v in ((24, 23, 9), (24, 24, 0), (22, 24, 0), (26, 14, 9), (26, 15, 0), (20, 19, 9))] == \
+    # Node.js 9 Dec + CVE-2026-143945: 22.24.0 / 24.24.0 / 26.15.1; 20 is end of life
+    assert [status("Node.js", v) for v in ((24, 23, 9), (24, 24, 0), (22, 24, 0), (26, 15, 0), (26, 15, 1), (20, 19, 9))] == \
         ["AFFECTED", "OK", "OK", "AFFECTED", "OK", "AFFECTED"]
     # GitLab 9 Dec: 19.6.3 / 19.5.10 / 19.4.12
     assert [status("GitLab", v) for v in ((19, 6, 2), (19, 6, 3), (19, 5, 9), (19, 5, 10), (19, 4, 12), (19, 3, 99))] == \
@@ -925,7 +925,8 @@ def test_chrome():
     assert status("Google Chrome / Chromium", (157, 0, 8103, 50)) == "AFFECTED"  # 11 Nov fixes
     assert status("Google Chrome / Chromium", (157, 0, 8103, 78)) == "AFFECTED"  # Chrome 158's 204 fixes
     assert status("Google Chrome / Chromium", (158, 0, 8127, 36)) == "AFFECTED"  # CVE-2026-134401, 23 Nov
-    assert status("Google Chrome / Chromium", (158, 0, 8127, 88)) == "OK" and status("Google Chrome / Chromium", (159, 0, 8154, 33)) == "OK"
+    assert status("Google Chrome / Chromium", (158, 0, 8127, 88)) == "AFFECTED" and status("Google Chrome / Chromium", (159, 0, 8154, 106)) == "AFFECTED"
+    assert status("Google Chrome / Chromium", (159, 0, 8154, 107)) == "OK"
     assert status("Brave", (1, 100, 57)) == "AFFECTED" and status("Brave", (1, 100, 59)) == "OK"
     assert version_status(CHROMIUM, (157, 0, 8103, 49))[0] == "AFFECTED"
     assert version_status(CHROMIUM, (142, 0, 7444, 175))[0] == "AFFECTED"
